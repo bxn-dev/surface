@@ -4,7 +4,9 @@ mod json;
 
 use std::fmt::{Display, Write};
 
-use surface_core::{DnsRecord, PortState, ScanReport, ScanStatus, Severity};
+use surface_core::{
+    DnsRecord, HttpObservation, PageMetadata, PortState, ScanReport, ScanStatus, Severity,
+};
 use time::OffsetDateTime;
 
 use crate::{clean_terminal, projection};
@@ -526,6 +528,18 @@ fn http_tone(status: u16) -> Tone {
     }
 }
 
+fn body_sample(rows: &mut Rows, response: &HttpObservation) {
+    let suffix = if response.body_truncated {
+        " (truncated)"
+    } else {
+        ""
+    };
+    rows.field(
+        "Body sampled",
+        format_args!("{} bytes{suffix}", response.body_bytes),
+    );
+}
+
 fn http(rows: &mut Rows, report: &ScanReport) {
     for response in &report.http {
         rows.heading("HTTP response");
@@ -536,7 +550,12 @@ fn http(rows: &mut Rows, report: &ScanReport) {
         }
         rows.optional("Protocol", response.version.as_deref());
         if let Some(ms) = response.latency_ms {
-            rows.field("Elapsed", format_args!("{ms} ms"));
+            rows.field("To headers", format_args!("{ms} ms"));
+        }
+        if response.status.is_some() {
+            rows.optional("Server", response.headers.get("server"));
+            rows.optional("Content type", response.headers.get("content-type"));
+            body_sample(rows, response);
         }
         rows.optional("Title", response.title.as_deref());
         if let Some(error) = &response.error {
@@ -547,11 +566,23 @@ fn http(rows: &mut Rows, report: &ScanReport) {
             for hop in &response.redirects {
                 rows.field(&hop.status.to_string(), &hop.to);
             }
-            rows.optional("Final URL", response.final_url.as_deref());
+            rows.optional("Last response", response.final_url.as_deref());
+            if response
+                .redirects
+                .last()
+                .is_some_and(|hop| hop.to != response.effective_url())
+            {
+                rows.note("No response was collected from the last redirect destination.");
+            }
         }
-        if !response.headers.is_empty() {
-            rows.heading("Response headers");
-            for (name, value) in &response.headers {
+        let mut headers = response
+            .headers
+            .iter()
+            .filter(|(name, _)| !matches!(name.as_str(), "server" | "content-type"))
+            .peekable();
+        if headers.peek().is_some() {
+            rows.heading("Other response headers");
+            for (name, value) in headers {
                 rows.field(name, value);
             }
         }
@@ -580,26 +611,28 @@ fn http(rows: &mut Rows, report: &ScanReport) {
 fn seo(rows: &mut Rows, report: &ScanReport) {
     for page in &report.http {
         rows.heading("Page metadata");
-        rows.mark(
-            "Page",
-            page.final_url.as_deref().unwrap_or(&page.url),
-            Tone::Accent,
-        );
+        rows.mark("Page", page.effective_url(), Tone::Accent);
+        if let Some(status) = page.status {
+            rows.mark("Status", status, http_tone(status));
+        }
         if let Some(error) = &page.error {
             rows.mark("Error", error, Tone::Bad);
             if page.status.is_none() {
                 continue;
             }
         }
-        rows.field("Title", page.title.as_deref().unwrap_or("not observed"));
+        if page.title.is_none() && page.page.is_none() {
+            rows.note("No head metadata observed. Only unencoded HTML is parsed.");
+        } else {
+            rows.field("Title", page.title.as_deref().unwrap_or("not observed"));
+        }
         if let Some(meta) = &page.page {
             rows.optional("Description", meta.description.as_deref());
             rows.optional("Canonical", meta.canonical.as_deref());
             rows.optional("HTML language", meta.language.as_deref());
             rows.optional("Meta robots", meta.robots.as_deref());
             rows.optional("Viewport", meta.viewport.as_deref());
-            rows.optional("Open Graph title", meta.og_title.as_deref());
-            rows.optional("Open Graph text", meta.og_description.as_deref());
+            rows.optional("JSON-LD blocks", meta.json_ld_blocks);
         }
         for (key, name) in [
             ("x-robots-tag", "Robots directive"),
@@ -610,31 +643,74 @@ fn seo(rows: &mut Rows, report: &ScanReport) {
         ] {
             rows.optional(name, page.headers.get(key));
         }
-        let suffix = if page.body_truncated {
-            " (truncated)"
-        } else {
-            ""
-        };
-        rows.field(
-            "Body sampled",
-            format_args!("{} bytes{suffix}", page.body_bytes),
-        );
-        rows.heading("Standard paths");
+        body_sample(rows, page);
+        if let Some(meta) = &page.page {
+            if !meta.alternate_languages.is_empty() {
+                rows.field(
+                    "Hreflang",
+                    meta.alternate_languages
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            link_preview(rows, meta, page.title.as_deref());
+        }
+        rows.heading("Standard paths  ·  HEAD");
         for (path, result) in [
             ("/robots.txt", page.robots_txt),
             ("/sitemap.xml", page.sitemap_xml),
             ("/.well-known/security.txt", page.security_txt),
         ] {
-            rows.field(
-                path,
-                match result {
-                    Some(true) => "non-404 response",
-                    Some(false) => "404 Not Found",
-                    None => "unknown",
-                },
-            );
+            if let Some(&status) = page.path_statuses.get(path) {
+                rows.mark(path, format_args!("HTTP {status}"), http_tone(status));
+            } else {
+                // Older reports only distinguished 404 from other responses.
+                rows.field(
+                    path,
+                    match result {
+                        Some(true) => "non-404 response (status not recorded)",
+                        Some(false) => "404 Not Found",
+                        None => "unknown",
+                    },
+                );
+            }
         }
         rows.note("HEAD responses alone do not prove that a page can be indexed.");
+    }
+}
+
+fn link_preview(rows: &mut Rows, meta: &PageMetadata, title: Option<&str>) {
+    if meta.og_title.is_none()
+        && meta.og_description.is_none()
+        && !meta.og_image_declared
+        && meta.og_locale.is_none()
+    {
+        return;
+    }
+    rows.heading("Link preview  ·  Open Graph");
+    rows.optional("Locale", meta.og_locale.as_deref());
+    for (label, preview, original, same) in [
+        (
+            "Title",
+            meta.og_title.as_deref(),
+            title,
+            "same as page title",
+        ),
+        (
+            "Description",
+            meta.og_description.as_deref(),
+            meta.description.as_deref(),
+            "same as page description",
+        ),
+    ] {
+        if let Some(value) = preview {
+            rows.field(label, if preview == original { same } else { value });
+        }
+    }
+    if meta.og_image_declared {
+        rows.field("Image", "declared (URL omitted)");
     }
 }
 
@@ -653,8 +729,8 @@ fn stack(rows: &mut Rows, report: &ScanReport) {
         if let Some(meta) = &response.page {
             rows.optional("Generator", meta.generator.as_deref());
         }
-        rows.optional("HTTP", response.version.as_deref());
-        rows.note("These are self-reported signals, not verified software versions.");
+        rows.optional("Protocol", response.version.as_deref());
+        rows.note("Headers and page declarations are not verified software versions.");
     }
     if !report.services.is_empty() {
         rows.heading("Observed services");
@@ -852,5 +928,39 @@ mod tests {
         assert!(data["seo"][0]["page"]["canonical"].is_string());
         assert!(data.get("http").is_none());
         assert!(!seo.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn web_views_distinguish_legacy_path_flags_from_exact_head_results() {
+        let mut report = example();
+        let old = ReportSection::Seo.text(&report);
+        assert!(old.contains("/robots.txt: non-404 response (status not recorded)"));
+
+        let response = &mut report.http[0];
+        response.path_statuses.insert("/sitemap.xml".into(), 405);
+        let page = response.page.as_mut().expect("metadata");
+        page.alternate_languages.insert("en".into());
+        page.og_title.clone_from(&response.title);
+        page.og_image_declared = true;
+        let seo = ReportSection::Seo.text(&report);
+        assert!(seo.contains("/sitemap.xml: HTTP 405"));
+        assert!(seo.contains("Hreflang: en"));
+        assert!(seo.contains("same as page title"));
+        assert!(seo.contains("Image: declared (URL omitted)"));
+        let http = ReportSection::Http.text(&report);
+        assert_eq!(http.matches("Caddy").count(), 1);
+        assert!(http.contains("16204 bytes"));
+        let json = |section: ReportSection| {
+            serde_json::from_str::<serde_json::Value>(&section.json(&report).expect("JSON"))
+                .expect("section")
+        };
+        assert_eq!(
+            json(ReportSection::Seo)["seo"][0]["path_statuses"]["/sitemap.xml"],
+            405
+        );
+        assert_eq!(
+            json(ReportSection::Seo)["seo"][0]["page"]["og_image_declared"],
+            true
+        );
     }
 }

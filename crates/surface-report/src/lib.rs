@@ -1719,6 +1719,7 @@ mod tests {
             body_bytes: 0,
             page: None,
             body_truncated: false,
+            path_statuses: BTreeMap::new(),
             robots_txt: None,
             security_txt: None,
             sitemap_xml: None,

@@ -13,9 +13,16 @@ evidence, not proof of ownership or operational control.
 
 `http[].page` is optional. It records selected HTML declarations: `language`,
 `description`, `robots`, `canonical` (without a query or fragment), `viewport`,
-`generator`, `og_title` and `og_description`. These are self-reported hints,
-not verified claims. HTTP, SEO and Stack share the same bounded body sample.
-No link is followed to collect these fields, and the body is not stored.
+`generator`, `og_title` and `og_description`. Optional page data also records
+`og_image_declared` as a declaration only, `alternate_languages` as language
+codes only, and `json_ld_blocks` as a count only. No image or alternate URLs
+or JSON-LD scripts are retained. These are self-reported hints, not verified
+claims. HTTP, SEO and Stack share the same bounded body sample. No link is
+followed to collect these fields, and the body is not stored. Web requests
+support HTTP/2.
+
+`http[].path_statuses` records exact HEAD response status codes when available.
+Legacy non-404 flags are not proof that a path exists.
 
 Top-level fields:
 
@@ -63,7 +70,7 @@ SARIF 2.1.0 and CycloneDX 1.6 are integration projections, not replacements for 
 
 `intelligence.network_registrations` is additive and defaults to an empty list in older reports. Each entry records one canonical address already present in `dns.resolved_hosts`, stable source `RDAP`, the IANA-bootstrap-selected regional registry, bounded handle/name/network type/status values, optional coherent start/end addresses, and `registration_country`. The country field is registration metadata, not geolocation. The returned range is retained only when both bounds share the queried address family, are ordered, and contain the queried address. Entities, contacts, remarks, notices, links, events, and raw bodies are never retained. RDAP evidence is administrative allocation data; it does not establish current BGP origin, ownership, operation, routing, or location.
 
-Surface considers at most eight sorted, deduplicated eligible addresses, fetches at most one 64 KiB IANA bootstrap per present family, applies RFC 9224 longest-prefix selection, and sends one 256 KiB request per selected address with at most four concurrent requests. Only exact HTTPS ARIN, RIPE NCC, APNIC, LACNIC, and AFRINIC base endpoints and host-specific paths are accepted in production; URL userinfo, non-default ports, queries, fragments, redirects, and unapproved alternates are rejected. Bootstrap and RDAP JSON nesting is capped at 32. Results and ranges never expand scan targets or feed another intelligence query. Stable check identifier `network_registration` records not-applicable or incomplete collection once. Ordinary upstream failures and caller-deadline expiry make a completed scan partial; cancellation makes it interrupted; existing interrupted or failed states are preserved where applicable.
+For scans, Surface considers at most eight sorted, deduplicated eligible addresses, fetches at most one 64 KiB IANA bootstrap per present family, applies RFC 9224 longest-prefix selection, and sends one 256 KiB request per selected address with at most four concurrent requests. Only exact HTTPS ARIN, RIPE NCC, APNIC, LACNIC, and AFRINIC base endpoints and host-specific paths are accepted in production; URL userinfo, non-default ports, queries, fragments, redirects, and unapproved alternates are rejected. Lookup alone permits at most one verified RIR handoff for the same IP. Bootstrap and RDAP JSON nesting is capped at 32. Results and ranges never expand scan targets or feed another intelligence query. Stable check identifier `network_registration` records not-applicable or incomplete collection once. Ordinary upstream failures and caller-deadline expiry make a completed scan partial; cancellation makes it interrupted; existing interrupted or failed states are preserved where applicable.
 
 `intelligence.bgp_routes` is additive and defaults to an empty list in older reports. Each entry records one canonical address already present in `dns.resolved_hosts`, an optional canonical containing routed prefix, up to four sorted unique nonzero origin ASNs, stable source `RIPE RIS via RIPEstat`, `complete`, and bounded `limitations`. `prefix: null` with no origins and `complete: true` means RIPEstat successfully reported no observed route; it is ordinary evidence, not a skipped check. `complete: true` means the successful RIPEstat response was retained coherently without local truncation; it never claims globally complete routing visibility or attribution. Every entry notes RIPE RIS's observer and eight-hour-dump limitation. Two through four returned origins remain `complete: true`, add a multiple-origin limitation, and do not select an owner or canonical origin. More than four origins retain the first four sorted unique values, set `complete: false`, and add a separate truncation limitation. A prefix without origins or origins without a containing prefix is indeterminate; origin-only values are not retained as attribution. Malformed, wrong-family, and non-containing prefixes are rejected.
 

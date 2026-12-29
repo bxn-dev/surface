@@ -2364,6 +2364,7 @@ pub fn interpret_mail(
 
 async fn check_mta_sts_policy(domain: &str, request_timeout: Duration) -> Option<bool> {
     let client = reqwest::Client::builder()
+        .http1_only()
         .no_proxy()
         .timeout(request_timeout)
         .redirect(reqwest::redirect::Policy::none())

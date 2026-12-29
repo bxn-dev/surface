@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use surface_core::{
     BgpRouteObservation, DkimObservation, DnsObservation, DnsRecord, DomainRegistration, Finding,
@@ -73,6 +75,7 @@ struct SearchSignals<'a> {
     cache_control: Option<&'a str>,
     body_bytes: usize,
     body_truncated: bool,
+    path_statuses: &'a BTreeMap<String, u16>,
     robots_txt_non_404: Option<bool>,
     sitemap_xml_non_404: Option<bool>,
     security_txt_non_404: Option<bool>,
@@ -133,6 +136,7 @@ impl ReportSection {
                         cache_control: page.headers.get("cache-control").map(String::as_str),
                         body_bytes: page.body_bytes,
                         body_truncated: page.body_truncated,
+                        path_statuses: &page.path_statuses,
                         robots_txt_non_404: page.robots_txt,
                         sitemap_xml_non_404: page.sitemap_xml,
                         security_txt_non_404: page.security_txt,

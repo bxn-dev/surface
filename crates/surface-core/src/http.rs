@@ -22,7 +22,11 @@ const MAX_BODY_BYTES: usize = 131_072;
 const MAX_COOKIES: usize = 64;
 const MAX_HEADER_BYTES: usize = 4_096;
 const MAX_REDIRECTS: usize = 5;
-const USER_AGENT: &str = "Surface/0.1 (+authorized-security-assessment)";
+const USER_AGENT: &str = concat!(
+    "Surface/",
+    env!("CARGO_PKG_VERSION"),
+    " (+authorized-security-assessment)"
+);
 const SELECTED_HEADERS: &[&str] = &[
     "strict-transport-security",
     "content-security-policy",
@@ -100,11 +104,14 @@ pub struct HttpObservation {
     pub body_bytes: usize,
     /// Whether the body exceeded the retention limit.
     pub body_truncated: bool,
-    /// `/robots.txt` presence.
+    /// Observed HEAD status codes for the three standard paths, without following redirects.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub path_statuses: BTreeMap<String, u16>,
+    /// Whether `/robots.txt` returned a non-404 response, not proof of presence.
     pub robots_txt: Option<bool>,
-    /// `/.well-known/security.txt` presence.
+    /// Whether `/.well-known/security.txt` returned a non-404 response.
     pub security_txt: Option<bool>,
-    /// `/sitemap.xml` presence.
+    /// Whether `/sitemap.xml` returned a non-404 response.
     pub sitemap_xml: Option<bool>,
     /// Concise request error.
     pub error: Option<String>,
@@ -215,6 +222,7 @@ pub(crate) async fn inspect_endpoint(
     let mut builder = Client::builder()
         .no_proxy()
         .user_agent(USER_AGENT)
+        .http2_max_header_list_size(64 * 1024)
         .timeout(request_timeout)
         .redirect(redirect::Policy::none());
     if target.explicit_ip.is_none() {
@@ -234,10 +242,18 @@ pub(crate) async fn inspect_endpoint(
     };
     if let Some(observation) = result {
         read_body(response, observation).await;
-        observation.robots_txt = check_path(&client, &initial_url, "/robots.txt").await;
-        observation.security_txt =
-            check_path(&client, &initial_url, "/.well-known/security.txt").await;
-        observation.sitemap_xml = check_path(&client, &initial_url, "/sitemap.xml").await;
+        for (path, non_404) in [
+            ("/robots.txt", &mut observation.robots_txt),
+            ("/.well-known/security.txt", &mut observation.security_txt),
+            ("/sitemap.xml", &mut observation.sitemap_xml),
+        ] {
+            if let Some(status) = check_path(&client, &initial_url, path).await {
+                observation
+                    .path_statuses
+                    .insert(path.to_owned(), status.as_u16());
+                *non_404 = Some(status != StatusCode::NOT_FOUND);
+            }
+        }
     }
 }
 
@@ -284,6 +300,7 @@ async fn get_page(
             page: None,
             body_bytes: 0,
             body_truncated: true,
+            path_statuses: BTreeMap::new(),
             robots_txt: None,
             security_txt: None,
             sitemap_xml: None,
@@ -349,17 +366,12 @@ async fn read_body(response: reqwest::Response, observation: &mut HttpObservatio
     observation.body_truncated = truncated;
 }
 
-async fn check_path(client: &Client, base: &Url, path: &str) -> Option<bool> {
+async fn check_path(client: &Client, base: &Url, path: &str) -> Option<StatusCode> {
     let mut url = base.clone();
     url.set_path(path);
     url.set_query(None);
     url.set_fragment(None);
-    client
-        .head(url)
-        .send()
-        .await
-        .ok()
-        .map(|response| response.status() != StatusCode::NOT_FOUND)
+    Some(client.head(url).send().await.ok()?.status())
 }
 
 fn selected_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
@@ -441,6 +453,7 @@ fn error_observation(address: SocketAddr, url: String, message: &str) -> HttpObs
         page: None,
         body_bytes: 0,
         body_truncated: false,
+        path_statuses: BTreeMap::new(),
         robots_txt: None,
         security_txt: None,
         sitemap_xml: None,
@@ -524,8 +537,13 @@ mod tests {
                     .await
                     .unwrap_or_else(|error| panic!("{error}"));
                 let request = String::from_utf8_lossy(&request[..length]);
-                let missing = request.contains("/.well-known/security.txt");
-                let status = if missing { "404 Not Found" } else { "200 OK" };
+                let status = if request.contains("/.well-known/security.txt") {
+                    "404 Not Found"
+                } else if request.contains("/sitemap.xml") {
+                    "405 Method Not Allowed"
+                } else {
+                    "200 OK"
+                };
                 let body = if request.starts_with("HEAD") {
                     ""
                 } else {
@@ -563,6 +581,13 @@ mod tests {
         assert_eq!(observations[0].status, Some(200));
         assert_eq!(observations[0].title.as_deref(), Some("Local Fixture"));
         assert_eq!(observations[0].security_txt, Some(false));
+        assert_eq!(observations[0].path_statuses["/robots.txt"], 200);
+        assert_eq!(
+            observations[0].path_statuses["/.well-known/security.txt"],
+            404
+        );
+        assert_eq!(observations[0].path_statuses["/sitemap.xml"], 405);
+        assert_eq!(observations[0].sitemap_xml, Some(true));
         assert_eq!(observations[0].cookies[0].name, "session");
     }
 

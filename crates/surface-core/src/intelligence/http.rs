@@ -185,6 +185,7 @@ fn build_client(
     policy: ClientPolicy,
 ) -> Result<Client, FetchError> {
     let builder = Client::builder()
+        .http1_only()
         .timeout(request_timeout)
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
