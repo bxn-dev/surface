@@ -75,6 +75,19 @@ Available tabs depend on the target and report.
 Set `SURFACE_THEME=light` or `SURFACE_THEME=dark` to select a theme;
 `COLORFGBG` can provide a terminal background hint. `NO_COLOR` disables color.
 
+### Read port results
+
+Open the simulated report with `surface view examples/ports.json` and press
+`p` for Ports. Press `f` for the findings or `r` to see each recorded result,
+including closed ports and the individual ports in a range.
+
+![Offline Ports tab showing open TCP ports, unanswered UDP probes and a timeout](docs/assets/screenshots/ports.png)
+
+`open` means the endpoint responded. UDP `open|filtered` means no response:
+neither a service nor filtering is confirmed. Timeouts are counted separately.
+Here, the **High** finding marks a reachable TCP port commonly used by databases.
+It does not identify a database product.
+
 ## Full scans and reports
 
 `scan` runs the applicable built-in checks, including bounded TCP and UDP port
