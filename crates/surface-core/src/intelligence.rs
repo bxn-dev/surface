@@ -2088,15 +2088,15 @@ fn correlate_networks(report: &ScanReport, bundle: &IntelligenceBundle) -> Vec<N
 fn correlate_cves(report: &ScanReport, bundle: &IntelligenceBundle) -> Vec<CveCandidate> {
     let mut products = BTreeSet::new();
     for service in &report.services {
-        if let Some(banner) = &service.banner {
-            if let Some(rest) = banner.strip_prefix("SSH-2.0-OpenSSH_") {
-                let version = rest
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or(rest)
-                    .replace('p', ".");
-                products.insert(("openssh".to_owned(), version));
-            }
+        if let Some(banner) = &service.banner
+            && let Some(rest) = banner.strip_prefix("SSH-2.0-OpenSSH_")
+        {
+            let version = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or(rest)
+                .replace('p', ".");
+            products.insert(("openssh".to_owned(), version));
         }
     }
     let mut output = bundle

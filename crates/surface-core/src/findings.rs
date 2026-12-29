@@ -332,21 +332,21 @@ fn mail_findings(target: &str, dns: &DnsObservation, findings: &mut Vec<Finding>
             FindingConfidence::High,
         ));
     }
-    if let Some(dmarc) = dns.mail.dmarc.first() {
-        if dmarc.policy.as_deref() == Some("none") {
-            findings.push(finding(
-                "MAIL-DMARC-MONITORING",
-                "DMARC policy is monitoring-only",
-                Severity::Low,
-                FindingCategory::Mail,
-                target,
-                "The observed DMARC p=none policy requests reporting without receiver enforcement.",
-                "_dmarc TXT",
-                &dmarc.record,
-                Some("After validating mail sources, consider an enforcement policy appropriate for the domain."),
-                FindingConfidence::High,
-            ));
-        }
+    if let Some(dmarc) = dns.mail.dmarc.first()
+        && dmarc.policy.as_deref() == Some("none")
+    {
+        findings.push(finding(
+            "MAIL-DMARC-MONITORING",
+            "DMARC policy is monitoring-only",
+            Severity::Low,
+            FindingCategory::Mail,
+            target,
+            "The observed DMARC p=none policy requests reporting without receiver enforcement.",
+            "_dmarc TXT",
+            &dmarc.record,
+            Some("After validating mail sources, consider an enforcement policy appropriate for the domain."),
+            FindingConfidence::High,
+        ));
     }
 }
 

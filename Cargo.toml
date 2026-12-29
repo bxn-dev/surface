@@ -12,7 +12,7 @@ version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/bxn-dev/surface"
-rust-version = "1.85"
+rust-version = "1.89"
 readme = "README.md"
 keywords = ["security", "scanner", "network", "cli"]
 categories = ["command-line-utilities", "network-programming"]
@@ -29,7 +29,7 @@ html5gum = "0.9.2"
 indicatif = "0.18"
 psl = "2.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

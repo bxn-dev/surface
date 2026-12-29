@@ -93,11 +93,12 @@ impl Page {
     fn wrap(&mut self, mut text: &str, indent: usize, ink: Ink, words: bool) {
         loop {
             let mut chunk = clip(text, self.width - indent);
-            if chunk.len() < text.len() && words && !text[chunk.len()..].starts_with(' ') {
-                if let Some((head, _)) = chunk.rsplit_once(' ').filter(|(head, _)| !head.is_empty())
-                {
-                    chunk = head;
-                }
+            if chunk.len() < text.len()
+                && words
+                && !text[chunk.len()..].starts_with(' ')
+                && let Some((head, _)) = chunk.rsplit_once(' ').filter(|(head, _)| !head.is_empty())
+            {
+                chunk = head;
             }
             let (value, consumed) = if chunk.is_empty() && !text.is_empty() {
                 // A grapheme wider than the whole column must still advance the viewport.

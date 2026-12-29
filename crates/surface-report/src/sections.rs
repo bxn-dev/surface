@@ -87,17 +87,16 @@ impl ReportSection {
             Self::Http | Self::Seo | Self::Stack => Some(("http", "HTTP response")),
             _ => None,
         };
-        if let Some((check, title)) = check {
-            if let Some(skip) = report
+        if let Some((check, title)) = check
+            && let Some(skip) = report
                 .skipped_checks
                 .iter()
                 .find(|skip| skip.check == check)
-            {
-                if rows.0.is_empty() {
-                    rows.heading(title);
-                }
-                rows.mark("Not checked", &skip.reason, Tone::Warning);
+        {
+            if rows.0.is_empty() {
+                rows.heading(title);
             }
+            rows.mark("Not checked", &skip.reason, Tone::Warning);
         }
         rows.0
     }

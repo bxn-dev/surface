@@ -12,7 +12,8 @@ Surface does not depend on it.
 
 ## Get started
 
-From this checkout, with the current stable Rust toolchain:
+Build from this checkout with Rust 1.89 or newer. With `rustup`, the checkout
+selects the [same toolchain as CI](rust-toolchain.toml).
 
 ```bash
 cargo install --locked --path crates/surface-cli

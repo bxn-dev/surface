@@ -252,14 +252,13 @@ pub fn render_terminal(report: &ScanReport) -> String {
         }
     }
 
-    if let Some(related) = report
+    if let Some(provider) = report
         .intelligence
         .as_ref()
         .and_then(|intelligence| intelligence.related_domains.as_ref())
+        .and_then(|related| related.provider.as_ref())
     {
-        if let Some(provider) = &related.provider {
-            let _ = writeln!(output, "\nProvider: {}", clean_terminal(provider));
-        }
+        let _ = writeln!(output, "\nProvider: {}", clean_terminal(provider));
     }
 
     if let Some(score) = &report.exposure_score {

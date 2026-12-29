@@ -98,8 +98,8 @@ fn decode_hex<const N: usize>(value: &str) -> Option<[u8; N]> {
         return None;
     }
     let mut output = [0; N];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-        output[index] = (digit(pair[0])? << 4) | digit(pair[1])?;
+    for (byte, &[high, low]) in output.iter_mut().zip(value.as_bytes().as_chunks::<2>().0) {
+        *byte = (digit(high)? << 4) | digit(low)?;
     }
     Some(output)
 }
