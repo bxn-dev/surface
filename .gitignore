@@ -2,4 +2,5 @@
 *.html
 *.json
 !examples/cedar.json
+!examples/ports.json
 !.github/**/*.json

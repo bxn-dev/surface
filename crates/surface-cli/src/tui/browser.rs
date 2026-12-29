@@ -44,16 +44,7 @@ fn tabs(report: &ScanReport, offline: bool) -> Vec<Tab> {
         tabs.push(Tab::new(Overview, 'a', "Overview"));
     }
     if domain {
-        if !offline
-            || report
-                .intelligence
-                .as_ref()
-                .is_some_and(|data| data.domain_registration.is_some())
-            || report
-                .skipped_checks
-                .iter()
-                .any(|skip| skip.check == "domain_registration")
-        {
+        if !offline || !Whois.rows(report, false).is_empty() {
             tabs.push(Tab::new(Whois, 'w', "WHOIS"));
         }
         tabs.push(Tab::new(Dns, 'd', "DNS"));
@@ -244,39 +235,33 @@ impl Browser {
         };
         let mut rows = vec![
             ReportRow::Heading("Keyboard".into()),
-            field("← →  /  Tab", "Change tab. Shift+Tab goes back."),
+            field("← →  /  Tab", "Change tabs · Shift+Tab goes back"),
             field("↑ ↓  /  k j", "Scroll one line"),
             field("PgUp  PgDn", "Scroll one page"),
             field("Home  End", "Go to the first or last line"),
-            field("r", "Switch between the summary and retained JSON"),
-            field("Esc", "Close help or JSON, then return to the first view"),
+            field("r", "Toggle summary and JSON"),
+            field(
+                "Esc",
+                &format!("Close help or JSON · back to {}", self.tabs[self.home].name),
+            ),
             field("q  /  Ctrl+C", "Quit"),
         ];
         if !self.offline {
             rows.push(field("n", "Enter another target"));
-            rows.push(field(
-                "c",
-                "Stop loading and keep the evidence collected so far",
-            ));
+            rows.push(field("c", "Stop loading and keep partial results"));
         }
         if self.sections().any(|s| s == ReportSection::Mail) {
-            rows.push(field(
-                "x  in Mail",
-                "Expand or collapse the observed SPF terms",
-            ));
+            rows.push(field("x  in Mail", "Expand or collapse SPF terms"));
         }
         rows.push(ReportRow::Heading("Jump to a tab".into()));
         for tab in &self.tabs {
-            rows.push(field(&tab.key.to_string(), tab.name));
-        }
-        rows.push(ReportRow::Note(
-            if self.offline {
-                "This is a saved report. Browsing it makes no network requests."
+            let action = if tab.section == ReportSection::Overview && !self.offline {
+                "Load all lookup tabs"
             } else {
-                "Tabs load once. All loads the remaining lookup data without a port scan."
-            }
-            .into(),
-        ));
+                tab.name
+            };
+            rows.push(field(&tab.key.to_string(), action));
+        }
         rows
     }
 
@@ -297,9 +282,7 @@ impl Browser {
         };
         if rows.is_empty() {
             rows.push(ReportRow::Heading(self.name().to_owned()));
-            rows.push(ReportRow::Note(
-                "No observations recorded for this tab.".into(),
-            ));
+            rows.push(ReportRow::Note("No data recorded.".into()));
         }
         Page::rows(width, &rows)
     }
@@ -555,6 +538,56 @@ mod tests {
         press(&mut browser, KeyCode::Esc);
         press(&mut browser, KeyCode::Esc);
         assert_eq!(browser.section(), ReportSection::Overview);
+    }
+
+    #[test]
+    fn offline_ports_link_the_summary_to_individual_results_and_findings() {
+        let report: ScanReport =
+            serde_json::from_str(include_str!("../../../../examples/ports.json")).expect("demo");
+        let mut browser = Browser::new(&report, true);
+        press(&mut browser, KeyCode::Char('p'));
+        assert_eq!(browser.section(), ReportSection::Ports);
+        let text = browser.section().text(&report);
+        assert!(text.contains("5000–5002/udp: open|filtered"));
+        assert!(text.contains("5432/tcp: open  ·  High: common database port"));
+        press(&mut browser, KeyCode::Char('r'));
+        assert_eq!(browser.mode, Mode::Json);
+        let json = browser.section().json(&report).expect("port details");
+        assert!(json.lines().take(3).any(|line| line.contains("\"hosts\":")));
+        let raw: serde_json::Value = serde_json::from_str(&json).expect("section JSON");
+        assert_eq!(raw["hosts"], serde_json::json!(report.hosts));
+        assert_eq!(
+            raw["skipped_checks"],
+            serde_json::json!(report.skipped_checks)
+        );
+        press(&mut browser, KeyCode::Char('f'));
+        assert_eq!(browser.mode, Mode::Parsed);
+        assert_eq!(browser.section(), ReportSection::Findings);
+        assert!(browser.section().text(&report).contains("192.0.2.18:5432"));
+    }
+
+    #[test]
+    fn offline_whois_distinguishes_an_excluded_lookup_from_an_unavailable_registry() {
+        let mut report: ScanReport =
+            serde_json::from_str(include_str!("../../../../examples/cedar.json")).expect("demo");
+        report.intelligence = None;
+        report.skipped_checks = vec![surface_core::SkippedCheck {
+            check: "domain_registration".into(),
+            reason: "not selected for this lookup".into(),
+        }];
+        let mut browser = Browser::new(&report, true);
+        press(&mut browser, KeyCode::Char('w'));
+        assert_eq!(browser.section(), ReportSection::Overview);
+        report.skipped_checks[0].reason = "registry timed out".into();
+        let mut browser = Browser::new(&report, true);
+        press(&mut browser, KeyCode::Char('w'));
+        assert_eq!(browser.section(), ReportSection::Whois);
+        assert!(
+            browser
+                .section()
+                .text(&report)
+                .contains("registry timed out")
+        );
     }
 
     #[test]

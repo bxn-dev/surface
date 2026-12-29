@@ -12,12 +12,13 @@ use super::ReportSection;
 
 #[derive(Serialize)]
 struct Section<'a> {
+    // Keep the selected tab's data on the first screen, ahead of shared metadata.
+    #[serde(flatten)]
+    data: Data<'a>,
     target: &'a NormalizedTarget,
     status: ScanStatus,
     errors: &'a [ScanError],
     skipped_checks: &'a [SkippedCheck],
-    #[serde(flatten)]
-    data: Data<'a>,
 }
 
 #[derive(Serialize)]
@@ -176,11 +177,11 @@ impl ReportSection {
             },
         };
         serde_json::to_string_pretty(&Section {
+            data,
             target: &report.target,
             status: report.status,
             errors: &report.errors,
             skipped_checks: &report.skipped_checks,
-            data,
         })
     }
 }

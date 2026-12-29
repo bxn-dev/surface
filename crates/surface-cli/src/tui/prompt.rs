@@ -137,16 +137,7 @@ impl Prompt {
             frame.put(left + 2, row, Ink::Normal, text)?;
         }
         frame.put(left, row + 1, Ink::Border, &"─".repeat(inner))?;
-        if self.error.is_empty() {
-            if inner >= 41 {
-                frame.put(
-                    left,
-                    row + 2,
-                    Ink::Muted,
-                    "Only look up targets you may assess.",
-                )?;
-            }
-        } else {
+        if !self.error.is_empty() {
             frame.put(left, row + 2, Ink::Bad, clip(&self.error, inner))?;
         }
         let hints = if w >= 48 {

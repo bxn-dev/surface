@@ -1,0 +1,103 @@
+{
+  "schema_version": "0.4.0",
+  "scanner_version": "0.3.0",
+  "scan_id": "62d3d8b7-80dc-4ed8-b5ce-926d9fde3fb0",
+  "started_at": [2026, 363, 12, 8, 0, 0, 0, 0, 0],
+  "completed_at": [2026, 363, 12, 8, 2, 0, 0, 0, 0],
+  "target": {
+    "original": "192.0.2.18",
+    "hostname": "192.0.2.18",
+    "explicit_ip": "192.0.2.18",
+    "scheme": null,
+    "explicit_port": null,
+    "initial_path": null
+  },
+  "configuration": {
+    "ports": [80, 443, 5432, 8080],
+    "udp_ports": [53, 5000, 5001, 5002],
+    "concurrency": 8,
+    "connect_timeout_ms": 1500,
+    "request_timeout_ms": 5000,
+    "global_timeout_ms": 30000,
+    "ipv4_only": false,
+    "ipv6_only": false,
+    "authorization_acknowledged": true
+  },
+  "status": "completed",
+  "dns": {
+    "queried_name": "192.0.2.18",
+    "records": [],
+    "cname_chain": [],
+    "dangling_cnames": [],
+    "resolved_hosts": [{"hostname": null, "ip": "192.0.2.18", "source": "explicit"}],
+    "mail": {
+      "mx_present": false,
+      "spf": {"records": [], "terminal_policy": null},
+      "dmarc": [],
+      "mta_sts": [],
+      "mta_sts_policy_available": null,
+      "tls_rpt": []
+    },
+    "errors": []
+  },
+  "hosts": [
+    {
+      "ip": "192.0.2.18",
+      "ports": [
+        {"transport": "udp", "address": "192.0.2.18:53", "state": "open_filtered", "latency_ms": 1500, "error": null},
+        {"transport": "tcp", "address": "192.0.2.18:80", "state": "closed", "latency_ms": 6, "error": "Connection refused"},
+        {"transport": "tcp", "address": "192.0.2.18:443", "state": "open", "latency_ms": 8, "error": null},
+        {"transport": "udp", "address": "192.0.2.18:5000", "state": "open_filtered", "latency_ms": 1500, "error": null},
+        {"transport": "udp", "address": "192.0.2.18:5001", "state": "open_filtered", "latency_ms": 1500, "error": null},
+        {"transport": "udp", "address": "192.0.2.18:5002", "state": "open_filtered", "latency_ms": 1500, "error": null},
+        {"transport": "tcp", "address": "192.0.2.18:5432", "state": "open", "latency_ms": 9, "error": null},
+        {"transport": "tcp", "address": "192.0.2.18:8080", "state": "timed_out", "latency_ms": 1500, "error": null}
+      ]
+    }
+  ],
+  "services": [],
+  "http": [],
+  "tls": [],
+  "findings": [
+    {
+      "id": "NET-DATABASE-EXPOSED",
+      "title": "Database-like TCP service is reachable",
+      "severity": "high",
+      "category": "network",
+      "target": "192.0.2.18:5432",
+      "description": "A TCP connection succeeded on a port commonly used by database or data-store software; the product was not inferred solely from the port.",
+      "evidence": [{"location": "TCP connect", "observed": "open"}],
+      "remediation": "Restrict network access unless this listener is intentionally exposed.",
+      "references": [],
+      "confidence": "medium"
+    }
+  ],
+  "exposure_score": {
+    "model_version": "1.0",
+    "value": 80,
+    "classification": "review",
+    "deductions": [
+      {
+        "id": "finding:NET-DATABASE-EXPOSED:192.0.2.18:5432",
+        "points": 20,
+        "reason": "Database-like TCP service is reachable",
+        "finding_ids": ["NET-DATABASE-EXPOSED"],
+        "target": "192.0.2.18:5432"
+      }
+    ],
+    "incomplete": true,
+    "limitations": [
+      "This configuration and exposure score is not proof of security.",
+      "The scan was incomplete; absent observations were not treated as safe."
+    ]
+  },
+  "intelligence": null,
+  "skipped_checks": [
+    {"check": "services", "reason": "excluded by --only"},
+    {"check": "http", "reason": "excluded by --only"},
+    {"check": "tls", "reason": "excluded by --only"},
+    {"check": "intelligence", "reason": "excluded by --only"}
+  ],
+  "errors": [],
+  "message": "Simulated offline example. No network observations were made."
+}

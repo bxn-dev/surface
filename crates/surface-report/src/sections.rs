@@ -2,10 +2,12 @@
 
 mod json;
 
+use std::collections::BTreeMap;
 use std::fmt::{Display, Write};
 
 use surface_core::{
     DnsRecord, HttpObservation, PageMetadata, PortState, ScanReport, ScanStatus, Severity,
+    SkippedCheck,
 };
 use time::OffsetDateTime;
 
@@ -90,10 +92,7 @@ impl ReportSection {
             _ => None,
         };
         if let Some((check, title)) = check
-            && let Some(skip) = report
-                .skipped_checks
-                .iter()
-                .find(|skip| skip.check == check)
+            && let Some(skip) = coverage_gaps(report).find(|skip| skip.check == check)
         {
             if rows.0.is_empty() {
                 rows.heading(title);
@@ -186,6 +185,61 @@ impl Rows {
             None => self.field(name, "unknown"),
         }
     }
+
+    fn gaps<'a>(&mut self, gaps: impl Iterator<Item = &'a SkippedCheck>) {
+        let mut reasons = BTreeMap::<&str, String>::new();
+        for skip in gaps {
+            let names = reasons.entry(&skip.reason).or_default();
+            if !names.is_empty() {
+                names.push_str(" / ");
+            }
+            names.push_str(match skip.check.as_str() {
+                "domain_registration" => "WHOIS",
+                "dns" => "DNS",
+                "dns_records" => "DNS records",
+                "dnssec_validation" => "DNSSEC",
+                "mail" => "Mail",
+                "dkim" => "DKIM",
+                "tls" => "TLS",
+                "http" => "HTTP",
+                "network_registration" => "RDAP",
+                "bgp_origin" => "BGP",
+                other => other,
+            });
+        }
+        for (reason, names) in reasons {
+            self.field(&names, reason);
+        }
+    }
+}
+
+// Scope exclusions still count for completeness and remain in the JSON report.
+fn coverage_gaps(report: &ScanReport) -> impl Iterator<Item = &SkippedCheck> {
+    report.skipped_checks.iter().filter(|skip| {
+        !matches!(
+            (skip.check.as_str(), skip.reason.as_str()),
+            (
+                _,
+                "not part of a lookup"
+                    | "not selected for this lookup"
+                    | "excluded by --only"
+                    | "not applicable: target has no hostname"
+            ) | (
+                "dangling_cname",
+                "no primary-target CNAME destination was directly observed"
+            ) | ("tls", "plain HTTP URL")
+                | ("dkim", "no selectors supplied")
+                | ("subdomain_dns", "no child domains supplied")
+                | (
+                    "offline_network_metadata" | "offline_cve_correlation",
+                    "no intelligence bundle supplied"
+                )
+                | (
+                    "related_domains",
+                    "SURFACE_WHOISXML_API_KEY is not configured"
+                )
+        )
+    })
 }
 
 fn overview(rows: &mut Rows, report: &ScanReport) {
@@ -268,11 +322,10 @@ fn overview(rows: &mut Rows, report: &ScanReport) {
             }
         }
     }
-    if !report.skipped_checks.is_empty() {
+    let mut gaps = coverage_gaps(report).peekable();
+    if gaps.peek().is_some() {
         rows.heading("Not checked");
-        for skip in &report.skipped_checks {
-            rows.field(&skip.check, &skip.reason);
-        }
+        rows.gaps(gaps);
     }
 }
 
@@ -326,10 +379,8 @@ fn whois(rows: &mut Rows, report: &ScanReport) {
             }
             rows.check("DNSSEC signed", data.delegation_signed);
         }
-    } else if let Some(skip) = report
-        .skipped_checks
-        .iter()
-        .find(|skip| skip.check == "domain_registration")
+    } else if let Some(skip) =
+        coverage_gaps(report).find(|skip| skip.check == "domain_registration")
     {
         rows.heading("Domain registration");
         rows.mark("Target", report.target.identity(), Tone::Accent);
@@ -404,7 +455,11 @@ fn mail(rows: &mut Rows, report: &ScanReport, expand_spf: bool) {
         rows.note("No MX records observed.");
     }
     if !mail.spf.records.is_empty() || complete {
-        rows.heading("Sender policy  ·  SPF");
+        rows.heading(if expand_spf && !mail.spf.records.is_empty() {
+            "Sender policy  ·  SPF  ·  direct terms"
+        } else {
+            "Sender policy  ·  SPF"
+        });
     }
     if mail.spf.records.is_empty() && complete {
         rows.note("No SPF record observed.");
@@ -423,7 +478,6 @@ fn mail(rows: &mut Rows, report: &ScanReport, expand_spf: bool) {
                 };
                 rows.field(action, body);
             }
-            rows.note("Direct terms only. Includes and redirects are not resolved.");
         }
     }
     rows.optional("Final policy", mail.spf.terminal_policy.as_deref());
@@ -639,7 +693,15 @@ fn seo(rows: &mut Rows, report: &ScanReport) {
             }
         }
         if page.title.is_none() && page.page.is_none() {
-            rows.note("No head metadata observed. Only unencoded HTML is parsed.");
+            if page
+                .headers
+                .get("content-encoding")
+                .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("identity"))
+            {
+                rows.field("Metadata", "not parsed (encoded body)");
+            } else {
+                rows.note("No page metadata recorded.");
+            }
         } else {
             rows.field("Title", page.title.as_deref().unwrap_or("not observed"));
         }
@@ -694,7 +756,6 @@ fn seo(rows: &mut Rows, report: &ScanReport) {
                 );
             }
         }
-        rows.note("HEAD responses alone do not prove that a page can be indexed.");
     }
 }
 
@@ -733,7 +794,7 @@ fn link_preview(rows: &mut Rows, meta: &PageMetadata, title: Option<&str>) {
 
 fn stack(rows: &mut Rows, report: &ScanReport) {
     for response in &report.http {
-        rows.heading("Web stack");
+        rows.heading("Web stack  ·  reported by the site");
         rows.mark("URL", response.effective_url(), Tone::Accent);
         if let Some(error) = &response.error {
             rows.mark("Error", error, Tone::Bad);
@@ -747,7 +808,6 @@ fn stack(rows: &mut Rows, report: &ScanReport) {
             rows.optional("Generator", meta.generator.as_deref());
         }
         rows.optional("Protocol", response.version.as_deref());
-        rows.note("Headers and page declarations are not verified software versions.");
     }
     if !report.services.is_empty() {
         rows.heading("Observed services");
@@ -815,13 +875,10 @@ fn ip(rows: &mut Rows, report: &ScanReport) {
             rows.mark("Source", error, Tone::Bad);
         }
     }
-    for skip in &report.skipped_checks {
-        match skip.check.as_str() {
-            "network_registration" => rows.field("RDAP", &skip.reason),
-            "bgp_origin" => rows.field("BGP", &skip.reason),
-            _ => {}
-        }
-    }
+    rows.gaps(
+        coverage_gaps(report)
+            .filter(|skip| matches!(skip.check.as_str(), "network_registration" | "bgp_origin")),
+    );
 }
 
 fn ports(rows: &mut Rows, report: &ScanReport) {
@@ -850,7 +907,7 @@ fn severity_tone(severity: Severity) -> Tone {
 fn findings(rows: &mut Rows, report: &ScanReport) {
     if report.findings.is_empty() && report.completed_at.is_some() {
         rows.heading("Findings");
-        rows.note("No findings recorded. Check the overview for skipped checks and errors.");
+        rows.note("No findings recorded.");
     }
     for finding in &report.findings {
         rows.heading(&finding.title);
@@ -861,22 +918,163 @@ fn findings(rows: &mut Rows, report: &ScanReport) {
         );
         rows.field("Target", &finding.target);
         rows.field("Rule", &finding.id);
-        rows.field("Details", &finding.description);
+        let header_only = finding.severity == Severity::Info
+            && finding.id == "HTTP-VERSION-DISCLOSURE"
+            && !finding.evidence.is_empty();
+        if !header_only {
+            rows.field("Details", &finding.description);
+        }
         for evidence in &finding.evidence {
             rows.field(&evidence.location, &evidence.observed);
         }
-        rows.optional("Remediation", finding.remediation.as_deref());
+        if !header_only {
+            rows.optional("Remediation", finding.remediation.as_deref());
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use surface_core::{DnsRecord, ScanReport, SkippedCheck};
+    use surface_core::{DnsRecord, ScanReport, Severity, SkippedCheck};
 
     use super::{ReportSection, render_lookup_text};
 
     fn example() -> ScanReport {
         serde_json::from_str(include_str!("../../../examples/cedar.json")).expect("offline report")
+    }
+
+    #[test]
+    fn human_views_keep_failed_checks_but_not_unselected_ones() {
+        let mut report = example();
+        let excluded = [
+            ("domain_registration", "not selected for this lookup"),
+            ("ports", "not part of a lookup"),
+            ("http", "excluded by --only"),
+            ("bgp_origin", "not selected for this lookup"),
+            ("dkim", "no selectors supplied"),
+            (
+                "dnssec_validation",
+                "not applicable: target has no hostname",
+            ),
+            (
+                "dangling_cname",
+                "no primary-target CNAME destination was directly observed",
+            ),
+            (
+                "offline_network_metadata",
+                "no intelligence bundle supplied",
+            ),
+        ];
+        report
+            .intelligence
+            .as_mut()
+            .expect("metadata")
+            .domain_registration = None;
+        report.skipped_checks = excluded
+            .into_iter()
+            .map(|(check, reason)| SkippedCheck {
+                check: check.into(),
+                reason: reason.into(),
+            })
+            .collect();
+        assert!(
+            !ReportSection::Overview
+                .text(&report)
+                .contains("Not checked")
+        );
+        let text = render_lookup_text(&report);
+        let raw = ReportSection::Overview.json(&report).expect("JSON");
+        for (_, reason) in excluded {
+            assert!(!text.contains(reason), "{reason}");
+            assert!(raw.contains(reason), "{reason}");
+        }
+
+        report.skipped_checks.push(SkippedCheck {
+            check: "network_registration".into(),
+            reason: "registry timed out".into(),
+        });
+        assert!(
+            ReportSection::Overview
+                .text(&report)
+                .contains("registry timed out")
+        );
+        assert!(
+            ReportSection::Ip
+                .text(&report)
+                .contains("registry timed out")
+        );
+    }
+
+    #[test]
+    fn shared_ip_limit_is_shown_once_per_view() {
+        let report = example();
+        for section in [ReportSection::Overview, ReportSection::Ip] {
+            let text = section.text(&report);
+            assert!(text.contains("RDAP / BGP: documentation addresses only"));
+            assert_eq!(text.matches("documentation addresses only").count(), 1);
+        }
+    }
+
+    #[test]
+    fn header_disclosure_shows_evidence_instead_of_generic_advice() {
+        let report = example();
+        let info = report
+            .findings
+            .iter()
+            .find(|f| f.severity == Severity::Info)
+            .expect("info");
+        let text = ReportSection::Findings.text(&report);
+        assert!(text.contains(&info.title));
+        assert!(text.contains(&info.id));
+        assert!(text.contains(&info.evidence[0].observed));
+        assert!(!text.contains(&info.description));
+        assert!(!text.contains(info.remediation.as_deref().expect("advice")));
+        let low = report
+            .findings
+            .iter()
+            .find(|f| f.severity == Severity::Low)
+            .expect("low");
+        assert!(text.contains(&low.description));
+        assert!(text.contains(low.remediation.as_deref().expect("remediation")));
+        let raw = ReportSection::Findings.json(&report).expect("JSON");
+        assert!(raw.contains(&info.description));
+        assert!(raw.contains(info.remediation.as_deref().expect("advice")));
+    }
+
+    #[test]
+    fn informational_findings_keep_context_not_present_in_the_evidence() {
+        let mut report = example();
+        let info = report
+            .findings
+            .iter_mut()
+            .find(|f| f.severity == Severity::Info)
+            .expect("info");
+        info.id = "DNS-WILDCARD-DETECTED".into();
+        info.title = "Wildcard DNS answers detected".into();
+        info.description = "Two random child names returned identical answers.".into();
+        info.evidence[0].observed = "probes_attempted=2".into();
+        let text = ReportSection::Findings.text(&report);
+        assert!(text.contains("Two random child names returned identical answers."));
+        assert!(text.contains("probes_attempted=2"));
+    }
+
+    #[test]
+    fn seo_explains_unparsed_encoded_content_only_when_applicable() {
+        let mut report = example();
+        report.http[0]
+            .headers
+            .insert("content-encoding".into(), "gzip".into());
+        let hint = "not parsed (encoded body)";
+        assert!(!ReportSection::Seo.text(&report).contains(hint));
+        report.http[0].title = None;
+        report.http[0].page = None;
+        let text = ReportSection::Seo.text(&report);
+        assert!(text.contains(hint));
+        assert!(text.contains("Encoding: gzip"));
+        report.http[0]
+            .headers
+            .insert("content-encoding".into(), "Identity".into());
+        assert!(!ReportSection::Seo.text(&report).contains(hint));
     }
 
     #[test]
