@@ -1,4 +1,4 @@
-//! Passive domain registration via the IANA DNS bootstrap. Never follow referrals.
+//! Passive domain registration via the IANA DNS bootstrap and DENIC. No referrals.
 
 use std::time::Duration;
 
@@ -14,6 +14,9 @@ use super::{
 };
 
 const IANA_DNS_BOOTSTRAP: &str = "https://data.iana.org/rdap/dns.json";
+// DENIC publishes its pilot separately from the IANA DNS bootstrap.
+// https://www.denic.de/en/services/whois-service/rdap-service/
+const DENIC_RDAP: &str = "https://rdap.denic.de/";
 
 /// Administrative metadata from the registry for the registrable domain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +103,13 @@ fn domain_url(body: &[u8], domain: &str) -> Result<Url, &'static str> {
                 && url.query().is_none()
                 && url.fragment().is_none()
         })
+        .or_else(|| {
+            if tld.eq_ignore_ascii_case("de") {
+                Url::parse(DENIC_RDAP).ok()
+            } else {
+                None
+            }
+        })
         .ok_or("no HTTPS RDAP service listed by IANA for this domain")?;
     base.path_segments_mut()
         .map_err(|()| "invalid registry path")?
@@ -150,6 +160,8 @@ fn parse_domain(
         .into_iter()
         .flatten()
         .filter_map(|ns| text(&ns["ldhName"]))
+        .map(|name| name.trim_end_matches('.').to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
         .take(32)
         .collect::<Vec<_>>();
     nameservers.sort();
@@ -204,6 +216,28 @@ mod tests {
             "https://rdap.test/v1/domain/example.com"
         );
         assert!(domain_url(body, "example.org").is_err());
+    }
+
+    #[test]
+    fn denic_fills_only_the_missing_de_bootstrap_entry() {
+        let body = br#"{"services":[]}"#;
+        assert_eq!(
+            domain_url(body, "example.de").unwrap().as_str(),
+            "https://rdap.denic.de/domain/example.de"
+        );
+        assert!(domain_url(body, "example.dev").is_err());
+        let body = br#"{"services":[[["de"],["https://registry.test/"]]]}"#;
+        assert_eq!(
+            domain_url(body, "example.de").unwrap().host_str(),
+            Some("registry.test")
+        );
+        let body = br#"{"objectClassName":"domain","ldhName":"example.de",
+            "nameservers":[{"ldhName":"NS1.EXAMPLE.DE."},{"ldhName":"ns1.example.de"}],
+            "events":[{"eventAction":"last changed","eventDate":"2026-08-01T10:00:00+02:00"}]}"#;
+        let data = parse_domain(body, "example.de", "rdap.denic.de".into()).unwrap();
+        assert_eq!(data.nameservers, ["ns1.example.de"]);
+        assert_eq!(data.updated.as_deref(), Some("2026-08-01T10:00:00+02:00"));
+        assert!(data.expires.is_none() && data.registrar.is_none());
     }
 
     #[test]

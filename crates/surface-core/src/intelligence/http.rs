@@ -9,7 +9,7 @@ use std::{
 };
 
 use futures::StreamExt;
-use reqwest::{Client, Url};
+use reqwest::{Client, RequestBuilder, StatusCode, Url, header::LOCATION};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_util::sync::CancellationToken;
 
@@ -309,11 +309,38 @@ pub(crate) async fn get_bounded_with_bearer(
     cancellation: &CancellationToken,
     bearer: Option<&str>,
 ) -> Result<Vec<u8>, FetchError> {
+    let mut request = client.get(url);
+    if let Some(bearer) = bearer.filter(|value| !value.trim().is_empty()) {
+        request = request.bearer_auth(bearer);
+    }
+    match request_bounded(
+        request,
+        maximum_bytes,
+        request_timeout,
+        deadline,
+        cancellation,
+    )
+    .await?
+    {
+        BoundedResponse::Body(body) => Ok(body),
+        BoundedResponse::SeeOther(_) => Err(FetchError::Http(303)),
+    }
+}
+
+pub(super) enum BoundedResponse {
+    Body(Vec<u8>),
+    SeeOther(String),
+}
+
+/// Never follow Location. An IP lookup can compare a 303 with locally built registry URLs.
+pub(super) async fn request_bounded(
+    request: RequestBuilder,
+    maximum_bytes: usize,
+    request_timeout: Duration,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+) -> Result<BoundedResponse, FetchError> {
     let fetch = async {
-        let mut request = client.get(url);
-        if let Some(bearer) = bearer.filter(|value| !value.trim().is_empty()) {
-            request = request.bearer_auth(bearer);
-        }
         let response = request.send().await.map_err(|error| {
             if error.is_timeout() {
                 FetchError::Timeout
@@ -321,6 +348,16 @@ pub(crate) async fn get_bounded_with_bearer(
                 FetchError::Request
             }
         })?;
+        if response.status() == StatusCode::SEE_OTHER {
+            let mut locations = response.headers().get_all(LOCATION).iter();
+            if let Some(location) = locations.next()
+                && locations.next().is_none()
+                && location.len() <= super::MAX_BOOTSTRAP_STRING_BYTES
+                && let Ok(value) = location.to_str()
+            {
+                return Ok(BoundedResponse::SeeOther(value.to_owned()));
+            }
+        }
         if !response.status().is_success() {
             return Err(FetchError::Http(response.status().as_u16()));
         }
@@ -339,7 +376,7 @@ pub(crate) async fn get_bounded_with_bearer(
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(body)
+        Ok(BoundedResponse::Body(body))
     };
 
     tokio::select! {

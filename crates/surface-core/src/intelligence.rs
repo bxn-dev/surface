@@ -28,7 +28,8 @@ pub use domain::DomainRegistration;
 pub(crate) use domain::lookup_registration;
 
 use self::http::{
-    FetchError, PinnedClients, get_bounded, get_bounded_with_bearer, is_public_destination,
+    BoundedResponse, FetchError, PinnedClients, get_bounded, get_bounded_with_bearer,
+    is_public_destination, request_bounded,
 };
 
 const MAX_SUBDOMAINS: usize = 32;
@@ -124,12 +125,14 @@ struct RdapConfig<'a> {
     ipv4_bootstrap: &'a str,
     ipv6_bootstrap: &'a str,
     allowed_bases: &'a [AllowedRdapBase],
+    allow_registry_transfer: bool,
 }
 
 const PRODUCTION_RDAP_CONFIG: RdapConfig<'static> = RdapConfig {
     ipv4_bootstrap: IANA_IPV4_BOOTSTRAP,
     ipv6_bootstrap: IANA_IPV6_BOOTSTRAP,
     allowed_bases: OFFICIAL_RDAP_BASES,
+    allow_registry_transfer: false,
 };
 
 #[derive(Clone, Copy)]
@@ -250,11 +253,11 @@ enum CtDnsLookupResult {
 /// Authoritative administrative registration evidence for one primary DNS address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkRegistrationObservation {
-    /// Canonical address queried once through RDAP.
+    /// Canonical address queried through RDAP.
     pub address: IpAddr,
     /// Stable evidence source identifier.
     pub source: String,
-    /// Authoritative regional registry selected by IANA bootstrap data.
+    /// Regional registry that supplied the network object.
     pub registry: String,
     /// Registry-unique network handle when supplied.
     pub handle: Option<String>,
@@ -666,10 +669,26 @@ pub async fn analyze_network_registrations(
     .await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "bounded RDAP orchestration keeps one shared deadline and lifecycle transition"
-)]
+pub(crate) async fn lookup_network_registrations(
+    report: &mut ScanReport,
+    request_timeout: Duration,
+    deadline: Instant,
+    cancellation: &CancellationToken,
+) {
+    analyze_network_registrations_with(
+        report,
+        request_timeout,
+        deadline,
+        cancellation,
+        RdapConfig {
+            allow_registry_transfer: true,
+            ..PRODUCTION_RDAP_CONFIG
+        },
+        PinnedClients::new(request_timeout),
+    )
+    .await;
+}
+
 async fn analyze_network_registrations_with(
     report: &mut ScanReport,
     request_timeout: Duration,
@@ -691,6 +710,11 @@ async fn analyze_network_registrations_with(
     if truncated {
         failures.insert("address limit reached");
     }
+    let bounds = RequestBounds {
+        timeout: request_timeout,
+        deadline,
+        cancellation,
+    };
     let mut ipv4_entries = None;
     let mut ipv6_entries = None;
     for (ipv6, endpoint) in [
@@ -704,20 +728,7 @@ async fn analyze_network_registrations_with(
             failures.insert("bootstrap endpoint was invalid");
             continue;
         };
-        let body = match async {
-            let client = clients.client_for(&url, deadline, cancellation).await?;
-            get_bounded(
-                &client,
-                url,
-                MAX_BOOTSTRAP_BYTES,
-                request_timeout,
-                deadline,
-                cancellation,
-            )
-            .await
-        }
-        .await
-        {
+        let body = match fetch_bootstrap(&mut clients, url, bounds).await {
             Ok(body) => body,
             Err(FetchError::Cancelled) => {
                 finish_network_registrations(
@@ -751,7 +762,7 @@ async fn analyze_network_registrations_with(
         }
     }
 
-    let mut requests = Vec::new();
+    let mut pending = Vec::new();
     for address in addresses {
         let entries = if address.is_ipv4() {
             ipv4_entries.as_deref()
@@ -767,77 +778,141 @@ async fn analyze_network_registrations_with(
             continue;
         };
         match construct_rdap_url(&endpoint, address) {
-            Ok(url) => match clients.client_for(&url, deadline, cancellation).await {
-                Ok(client) => requests.push((address, endpoint.policy.registry, url, client)),
-                Err(FetchError::Cancelled) => {
-                    finish_network_registrations(
-                        report,
-                        Vec::new(),
-                        failures,
-                        Some(RdapStop::Cancelled),
-                    );
-                    return;
-                }
-                Err(FetchError::Deadline) => {
-                    finish_network_registrations(
-                        report,
-                        Vec::new(),
-                        failures,
-                        Some(RdapStop::Deadline),
-                    );
-                    return;
-                }
-                Err(error) => {
-                    failures.insert(rdap_fetch_reason(error));
-                }
-            },
+            Ok(url) => pending.push((address, endpoint.policy.registry, url)),
             Err(reason) => {
                 failures.insert(reason);
             }
         }
     }
 
-    let lookups = futures::stream::iter(requests.into_iter().map(
-        |(address, registry, url, client)| async move {
-            let response = get_bounded(
-                &client,
-                url,
-                MAX_RDAP_RESPONSE_BYTES,
-                request_timeout,
-                deadline,
-                cancellation,
-            )
-            .await;
-            (address, registry, response)
-        },
-    ))
-    .buffer_unordered(MAX_RDAP_CONCURRENCY);
-    futures::pin_mut!(lookups);
-
     let mut observations = Vec::new();
-    let mut stop = None;
-    while let Some((address, registry, response)) = lookups.next().await {
-        match response {
-            Ok(body) => match parse_rdap_response(&body, address, registry) {
-                Ok(observation) => observations.push(observation),
-                Err(reason) => {
-                    failures.insert(reason);
+    let stop = collect_rdap_networks(
+        pending,
+        config,
+        &mut clients,
+        bounds,
+        &mut observations,
+        &mut failures,
+    )
+    .await;
+    finish_network_registrations(report, observations, failures, stop);
+}
+
+async fn fetch_bootstrap(
+    clients: &mut PinnedClients,
+    url: Url,
+    bounds: RequestBounds<'_>,
+) -> Result<Vec<u8>, FetchError> {
+    let client = clients
+        .client_for(&url, bounds.deadline, bounds.cancellation)
+        .await?;
+    get_bounded(
+        &client,
+        url,
+        MAX_BOOTSTRAP_BYTES,
+        bounds.timeout,
+        bounds.deadline,
+        bounds.cancellation,
+    )
+    .await
+}
+
+async fn collect_rdap_networks(
+    mut pending: Vec<(IpAddr, &'static str, Url)>,
+    config: RdapConfig<'_>,
+    clients: &mut PinnedClients,
+    bounds: RequestBounds<'_>,
+    observations: &mut Vec<NetworkRegistrationObservation>,
+    failures: &mut BTreeSet<&'static str>,
+) -> Option<RdapStop> {
+    // IANA identifies the original RIR. A transferred allocation may now belong to
+    // another RIR. Only interactive/CLI lookups allow one such handoff, never scans.
+    for allow_transfer in [config.allow_registry_transfer, false] {
+        if pending.is_empty() {
+            break;
+        }
+        let mut requests = Vec::new();
+        for (address, registry, url) in pending.drain(..) {
+            match clients
+                .client_for(&url, bounds.deadline, bounds.cancellation)
+                .await
+            {
+                Ok(client) => requests.push((address, registry, client.get(url))),
+                Err(FetchError::Cancelled) => return Some(RdapStop::Cancelled),
+                Err(FetchError::Deadline) => return Some(RdapStop::Deadline),
+                Err(error) => {
+                    failures.insert(rdap_fetch_reason(error));
                 }
+            }
+        }
+        let lookups = futures::stream::iter(requests.into_iter().map(
+            |(address, registry, request)| async move {
+                let response = request_bounded(
+                    request,
+                    MAX_RDAP_RESPONSE_BYTES,
+                    bounds.timeout,
+                    bounds.deadline,
+                    bounds.cancellation,
+                )
+                .await;
+                (address, registry, response)
             },
-            Err(FetchError::Cancelled) => {
-                stop = Some(RdapStop::Cancelled);
-                break;
-            }
-            Err(FetchError::Deadline) => {
-                stop = Some(RdapStop::Deadline);
-                break;
-            }
-            Err(error) => {
-                failures.insert(rdap_fetch_reason(error));
+        ))
+        .buffer_unordered(MAX_RDAP_CONCURRENCY);
+        futures::pin_mut!(lookups);
+        while let Some((address, registry, response)) = lookups.next().await {
+            match response {
+                Ok(BoundedResponse::Body(body)) => {
+                    match parse_rdap_response(&body, address, registry) {
+                        Ok(observation) => observations.push(observation),
+                        Err(reason) => {
+                            failures.insert(reason);
+                        }
+                    }
+                }
+                Ok(BoundedResponse::SeeOther(location)) => {
+                    if allow_transfer
+                        && let Some((next, url)) =
+                            registry_transfer(address, registry, &location, config.allowed_bases)
+                    {
+                        pending.push((address, next, url));
+                    } else {
+                        failures.insert("RDAP registry redirect not accepted");
+                    }
+                }
+                Err(FetchError::Cancelled) => return Some(RdapStop::Cancelled),
+                Err(FetchError::Deadline) => return Some(RdapStop::Deadline),
+                Err(error) => {
+                    failures.insert(rdap_fetch_reason(error));
+                }
             }
         }
     }
-    finish_network_registrations(report, observations, failures, stop);
+    None
+}
+
+fn registry_transfer(
+    address: IpAddr,
+    origin: &str,
+    location: &str,
+    allowed: &[AllowedRdapBase],
+) -> Option<(&'static str, Url)> {
+    // Location is never parsed or sent. Compare it byte-for-byte with the URLs
+    // we can construct for this same address from the local registry policy.
+    allowed
+        .iter()
+        .filter(|base| base.registry != origin)
+        .find_map(|base| {
+            let port = base.port.map(|port| format!(":{port}")).unwrap_or_default();
+            let url = Url::parse(&format!(
+                "{}://{}{port}{}",
+                base.scheme, base.host, base.base_path
+            ))
+            .ok()?;
+            let endpoint = ApprovedRdapBase { url, policy: *base };
+            let url = construct_rdap_url(&endpoint, address).ok()?;
+            (url.as_str() == location).then_some((base.registry, url))
+        })
 }
 
 fn eligible_rdap_addresses(report: &ScanReport) -> (Vec<IpAddr>, bool) {
@@ -2707,6 +2782,7 @@ mod tests {
                 ipv4_bootstrap: &endpoint,
                 ipv6_bootstrap: &endpoint,
                 allowed_bases: &[],
+                allow_registry_transfer: false,
             },
             fixture_clients(Duration::from_millis(50), [server]),
         )
@@ -3570,6 +3646,7 @@ mod tests {
                 ipv4_bootstrap: &bootstrap,
                 ipv6_bootstrap: &bootstrap,
                 allowed_bases: &allowed,
+                allow_registry_transfer: false,
             },
             fixture_clients(Duration::from_secs(1), [server]),
         )
@@ -3627,6 +3704,7 @@ mod tests {
                 ipv4_bootstrap: &endpoint,
                 ipv6_bootstrap: &endpoint,
                 allowed_bases: &[],
+                allow_registry_transfer: false,
             },
             fixture_clients(Duration::from_secs(1), [bootstrap_server]),
         )
@@ -3673,6 +3751,7 @@ mod tests {
                 ipv4_bootstrap: &endpoint,
                 ipv6_bootstrap: &endpoint,
                 allowed_bases: &allowed,
+                allow_registry_transfer: false,
             },
             fixture_clients(Duration::from_secs(1), [rdap_server]),
         )
@@ -3680,6 +3759,90 @@ mod tests {
         let rdap_requests = rdap_requests.finish().await;
         assert_eq!(rdap_requests.len(), 2);
         assert!(report.skipped_checks[0].reason.contains("256 KiB"));
+    }
+
+    #[test]
+    fn a_registry_transfer_requires_an_exact_different_rir_for_the_same_address() {
+        let address = "1.1.1.1".parse().unwrap();
+        let transfer =
+            |location| super::registry_transfer(address, "ARIN", location, OFFICIAL_RDAP_BASES);
+        let location = "https://rdap.db.ripe.net/ip/1.1.1.1";
+        let (registry, url) = transfer(location).unwrap();
+        assert_eq!(registry, "RIPE NCC");
+        assert_eq!(url.as_str(), location);
+        for invalid in [
+            "https://rdap.arin.net/registry/ip/1.1.1.1",
+            "https://rdap.db.ripe.net/ip/1.1.1.2",
+            "http://rdap.db.ripe.net/ip/1.1.1.1",
+            "https://rdap.db.ripe.net:8443/ip/1.1.1.1",
+            "https://rdap.db.ripe.net/ip/1.1.1.1?extra",
+            "https://rdap.db.ripe.net/ip/1.1.1.1#next",
+            "https://rdap.db.ripe.net@localhost/ip/1.1.1.1",
+            "https://rdap.db.ripe.net/other/../ip/1.1.1.1",
+        ] {
+            assert!(transfer(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_lookups_accept_a_single_registry_transfer() {
+        for (allow, second_redirect, expected_requests) in
+            [(true, false, 3), (false, false, 2), (true, true, 3)]
+        {
+            let (server, requests) = mock_http_routes(4, |server| {
+                let ok = |body| MockRoute {
+                    status: "200 OK", headers: String::new(), body, delay: Duration::ZERO,
+                };
+                let other = |path| MockRoute {
+                    status: "303 See Other",
+                    headers: format!("Location: http://{server}/{path}/ip/1.1.1.1\r\n"),
+                    body: Vec::new(), delay: Duration::ZERO,
+                };
+                BTreeMap::from([
+                    ("/v4".into(), ok(format!(
+                        r#"{{"services":[[["1.0.0.0/8"],["http://{server}/rdap/"]]]}}"#
+                    ).into_bytes())),
+                    ("/rdap/ip/1.1.1.1".into(), other("next")),
+                    ("/next/ip/1.1.1.1".into(), if second_redirect {
+                        other("rdap")
+                    } else {
+                        ok(br#"{"objectClassName":"ip network","startAddress":"1.1.1.0","endAddress":"1.1.1.255"}"#.to_vec())
+                    }),
+                ])
+            }).await;
+            let endpoint = format!("http://{server}/v4");
+            let first = fixture_policy(server);
+            let second = AllowedRdapBase {
+                base_path: "/next/",
+                registry: "SECOND",
+                ..first
+            };
+            let mut report = report_with_dns(["1.1.1.1".parse().unwrap()]);
+            analyze_network_registrations_with(
+                &mut report,
+                Duration::from_secs(1),
+                Instant::now() + Duration::from_secs(3),
+                &CancellationToken::new(),
+                RdapConfig {
+                    ipv4_bootstrap: &endpoint,
+                    ipv6_bootstrap: &endpoint,
+                    allowed_bases: &[first, second],
+                    allow_registry_transfer: allow,
+                },
+                fixture_clients(Duration::from_secs(1), [server]),
+            )
+            .await;
+            assert_eq!(requests.finish().await.len(), expected_requests);
+            let registrations = report.intelligence.unwrap().network_registrations;
+            if allow && !second_redirect {
+                assert_eq!(registrations.len(), 1);
+                assert_eq!(registrations[0].registry, "SECOND");
+                assert_eq!(report.status, ScanStatus::Completed);
+            } else {
+                assert_eq!(registrations, []);
+                assert_eq!(report.status, ScanStatus::Partial);
+            }
+        }
     }
 
     #[tokio::test]
@@ -3717,6 +3880,7 @@ mod tests {
                 ipv4_bootstrap: &endpoint,
                 ipv6_bootstrap: &endpoint,
                 allowed_bases: &[],
+                allow_registry_transfer: false,
             },
             fixture_clients(Duration::from_secs(1), [redirect]),
         )
@@ -3775,6 +3939,7 @@ mod tests {
                         ipv4_bootstrap: &endpoint,
                         ipv6_bootstrap: &endpoint,
                         allowed_bases: &allowed,
+                        allow_registry_transfer: false,
                     },
                     fixture_clients(request_timeout, [server]),
                 ),
@@ -3826,6 +3991,7 @@ mod tests {
                     ipv4_bootstrap: &endpoint,
                     ipv6_bootstrap: &endpoint,
                     allowed_bases: &[],
+                    allow_registry_transfer: false,
                 },
                 fixture_clients(Duration::from_secs(1), [server]),
             ),

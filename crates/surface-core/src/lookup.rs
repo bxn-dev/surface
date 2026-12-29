@@ -8,12 +8,13 @@ use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::dns::{DnsGroup, analyze_dnssec, collect_group};
-use crate::intelligence::{MAX_SELECTORS, lookup_registration, validate_selector};
+use crate::intelligence::{
+    MAX_SELECTORS, lookup_network_registrations, lookup_registration, validate_selector,
+};
 use crate::lifecycle::add_skipped_check;
 use crate::{
     IntelligenceObservation, NormalizedTarget, ScanConfiguration, ScanError, ScanErrorKind,
     ScanReport, ScanStage, ScanStatus, analyze_bgp_routes, analyze_intelligence,
-    analyze_network_registrations,
 };
 
 const REQUEST_MS: u64 = 4_000;
@@ -481,7 +482,7 @@ async fn collect_endpoint(
             report.http.extend(response);
         }
         Step::Registration => {
-            analyze_network_registrations(report, REQUEST, deadline, cancellation).await;
+            lookup_network_registrations(report, REQUEST, deadline, cancellation).await;
         }
         Step::Routing => analyze_bgp_routes(report, REQUEST, deadline, cancellation).await,
         _ => unreachable!("only address-dependent steps are dispatched here"),
