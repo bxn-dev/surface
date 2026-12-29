@@ -49,14 +49,10 @@ pub fn render_terminal(report: &ScanReport) -> String {
 
     if !report.hosts.is_empty() {
         let _ = writeln!(output, "Hosts");
-        for host in &report.hosts {
-            let _ = writeln!(output, "  {}", host.ip);
-            for port in projection::ports(report, host) {
-                let _ = writeln!(
-                    output,
-                    "    {}/{}  {}  {}",
-                    port.number, port.transport, port.state, port.service
-                );
+        for host in projection::ports(report) {
+            let _ = writeln!(output, "  {}  {}", host.ip, host.summary);
+            for port in host.entries {
+                let _ = writeln!(output, "    {}  {}", port.label, port.detail);
             }
         }
         output.push('\n');
@@ -579,26 +575,23 @@ pub fn render_html(report: &ScanReport) -> String {
             )
         },
     );
-    let hosts = report
-        .hosts
-        .iter()
+    let hosts = projection::ports(report)
         .map(|host| {
-            let ports = projection::ports(report, host)
-                .into_iter()
-                .map(|port| {
-                    format!(
-                        "<li>{}/{} {} {}</li>",
-                        port.number,
-                        port.transport,
-                        port.state,
-                        escape_html(&port.service)
-                    )
-                })
-                .collect::<String>();
-            format!(
-                "<article><h3>{}</h3><ul>{ports}</ul></article>",
-                escape_html(&host.ip.to_string())
-            )
+            let mut article = format!("<article><h3>{}</h3><p>{}</p>", host.ip, host.summary);
+            if !host.entries.is_empty() {
+                article.push_str("<ul>");
+                for port in host.entries {
+                    let _ = write!(
+                        article,
+                        "<li><code>{}</code> {}</li>",
+                        port.label,
+                        escape_html(&port.detail)
+                    );
+                }
+                article.push_str("</ul>");
+            }
+            article.push_str("</article>");
+            article
         })
         .collect::<String>();
     let services = report
@@ -914,7 +907,9 @@ pub fn render_html(report: &ScanReport) -> String {
     );
 
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Surface report — {target}</title><style>:root{{color-scheme:light;--bg:#f4f7fb;--panel:#fff;--text:#172033;--muted:#607089;--line:#dbe3ee;--accent:#3157d5}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}}main{{max-width:76rem;margin:auto;padding:2rem 1rem 4rem}}header{{padding:1.5rem;border-radius:1rem;background:linear-gradient(135deg,#172554,#3157d5);color:#fff}}header h1{{margin:0}}.meta,.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.8rem}}.meta div,.card,.finding,section{{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1rem}}header .meta div{{background:#ffffff18;border-color:#ffffff33}}dt{{font-size:.78rem;text-transform:uppercase;color:var(--muted)}}header dt{{color:#dbeafe}}dd{{margin:0;font-weight:650}}section{{margin-top:1rem}}section>h2{{margin-top:0}}.cards{{margin:1rem 0}}.cards .card{{font-size:1.2rem;font-weight:700}}.cards small{{display:block;color:var(--muted);font-size:.78rem}}code{{overflow-wrap:anywhere}}table{{border-collapse:collapse;width:100%;display:block;overflow:auto}}th,td{{padding:.55rem;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}}ul{{padding-left:1.3rem}}.finding{{border-left:.45rem solid #64748b;margin:.8rem 0}}.critical,.high{{border-left-color:#c62828}}.medium{{border-left-color:#ef6c00}}.low{{border-left-color:#ca8a04}}.info{{border-left-color:#2563eb}}.error{{color:#b91c1c}}footer{{margin-top:2rem;color:var(--muted)}}@media print{{body{{background:#fff}}main{{max-width:none;padding:0}}section,.card,.finding,header{{break-inside:avoid}}}}</style></head><body><main><header><h1>Surface report</h1><p><code>{target}</code></p><dl class=\"meta\"><div><dt>Status</dt><dd>{status:?}</dd></div><div><dt>Started</dt><dd>{started}</dd></div><div><dt>Completed</dt><dd>{completed}</dd></div><div><dt>Scan ID</dt><dd><code>{scan_id}</code></dd></div></dl></header><div class=\"cards\"><div class=\"card\"><small>Exposure score</small>{score_value}</div><div class=\"card\"><small>Findings</small>{finding_count}</div><div class=\"card\"><small>Hosts</small>{host_count}</div><div class=\"card\"><small>Services</small>{service_count}</div><div class=\"card\"><small>HTTP endpoints</small>{http_count}</div><div class=\"card\"><small>Partial errors</small>{error_count}</div></div><section><h2>Findings</h2>{findings}</section><section><h2>DNS</h2>{dns}</section><section><h2>Hosts and open ports</h2>{hosts}</section><section><h2>Services</h2><table><thead><tr><th>Endpoint</th><th>Transport</th><th>Service</th><th>Confidence</th><th>Details</th></tr></thead><tbody>{services}</tbody></table></section>{ssh}<section><h2>HTTP</h2>{http}</section><section><h2>TLS</h2><table><thead><tr><th>Endpoint</th><th>Server name</th><th>Validation</th><th>Trusted</th><th>Hostname</th><th>Protocol</th><th>Cipher</th><th>Chain length</th><th>Leaf SHA-256</th><th>Subject</th><th>Issuer</th><th>Serial</th><th>Valid from</th><th>Valid until</th><th>Names</th><th>SANs truncated</th><th>Key algorithm</th><th>Key bits</th><th>Signature algorithm</th><th>Errors/limitations</th></tr></thead><tbody>{tls}</tbody></table></section><section><h2>Certificate Transparency candidates</h2>{certificate_transparency}</section><section><h2>Related domain candidates</h2>{related}</section><section><h2>Surface Exposure Score</h2>{score}</section><section><h2>Partial errors</h2><ul>{errors_html}</ul></section><section><h2>Checks not run</h2><ul>{skipped_html}</ul></section><section><h2>Configuration</h2><p>TCP ports: {tcp_ports} · UDP ports: {udp_ports} · concurrency: {concurrency} · connect timeout: {connect_timeout} ms · request timeout: {request_timeout} ms · global timeout: {global_timeout} ms</p></section><section><h2>Limitations</h2><p>Surface analyzes externally observable services and security-related configuration. It performs no active exploitation. DNS answers, redirects, timeouts, and a clean report do not prove security.</p></section><footer>Surface {version} · schema {schema}</footer></main></body></html>\n",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Surface report — {target}</title><style>:root{{color-scheme:light;--bg:#f4f7fb;--panel:#fff;--text:#172033;--muted:#607089;--line:#dbe3ee;--accent:#3157d5}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}}main{{max-width:76rem;margin:auto;padding:2rem 1rem 4rem}}header{{padding:1.5rem;border-radius:1rem;background:linear-gradient(135deg,#172554,#3157d5);color:#fff}}header h1{{margin:0}}.meta,.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.8rem}}.meta div,.card,.finding,section{{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1rem}}header .meta div{{background:#ffffff18;border-color:#ffffff33}}dt{{font-size:.78rem;text-transform:uppercase;color:var(--muted)}}header dt{{color:#dbeafe}}dd{{margin:0;font-weight:650}}section{{margin-top:1rem}}section>h2{{margin-top:0}}.cards{{margin:1rem 0}}.cards .card{{font-size:1.2rem;font-weight:700}}.cards small{{display:block;color:var(--muted);font-size:.78rem}}code{{overflow-wrap:anywhere}}table{{border-collapse:collapse;width:100%;display:block;overflow:auto}}th,td{{padding:.55rem;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}}ul{{padding-left:1.3rem}}.finding{{border-left:.45rem solid #64748b;margin:.8rem 0}}.critical,.high{{border-left-color:#c62828}}.medium{{border-left-color:#ef6c00}}.low{{border-left-color:#ca8a04}}.info{{border-left-color:#2563eb}}.error{{color:#b91c1c}}footer{{margin-top:2rem;color:var(--muted)}}@media print{{body{{background:#fff}}main{{max-width:none;padding:0}}section,.card,.finding,header{{break-inside:avoid}}}}</style></head><body><main><header><h1>Surface report</h1><p><code>{target}</code></p><dl class=\"meta\"><div><dt>Status</dt><dd>{status:?}</dd></div><div><dt>Started</dt><dd>{started}</dd></div><div><dt>Completed</dt><dd>{completed}</dd></div><div><dt>Scan ID</dt><dd><code>{scan_id}</code></dd></div></dl></header><div class=\"cards\"><div class=\"card\"><small>Exposure score</small>{score_value}</div><div class=\"card\"><small>Findings</small>{finding_count}</div><div class=\"card\"><small>Hosts</small>{host_count}</div><div class=\"card\"><small>Services</small>{service_count}</div><div class=\"card\"><small>HTTP endpoints</small>{http_count}</div><div class=\"card\"><small>Partial errors</small>{error_count}</div></div><section><h2>Findings</h2>{findings}</section><section><h2>DNS</h2>{dns}</section>\
+         <section><h2>Hosts and ports</h2>{hosts}</section>\
+         <section><h2>Services</h2><table><thead><tr><th>Endpoint</th><th>Transport</th><th>Service</th><th>Confidence</th><th>Details</th></tr></thead><tbody>{services}</tbody></table></section>{ssh}<section><h2>HTTP</h2>{http}</section><section><h2>TLS</h2><table><thead><tr><th>Endpoint</th><th>Server name</th><th>Validation</th><th>Trusted</th><th>Hostname</th><th>Protocol</th><th>Cipher</th><th>Chain length</th><th>Leaf SHA-256</th><th>Subject</th><th>Issuer</th><th>Serial</th><th>Valid from</th><th>Valid until</th><th>Names</th><th>SANs truncated</th><th>Key algorithm</th><th>Key bits</th><th>Signature algorithm</th><th>Errors/limitations</th></tr></thead><tbody>{tls}</tbody></table></section><section><h2>Certificate Transparency candidates</h2>{certificate_transparency}</section><section><h2>Related domain candidates</h2>{related}</section><section><h2>Surface Exposure Score</h2>{score}</section><section><h2>Partial errors</h2><ul>{errors_html}</ul></section><section><h2>Checks not run</h2><ul>{skipped_html}</ul></section><section><h2>Configuration</h2><p>TCP ports: {tcp_ports} · UDP ports: {udp_ports} · concurrency: {concurrency} · connect timeout: {connect_timeout} ms · request timeout: {request_timeout} ms · global timeout: {global_timeout} ms</p></section><section><h2>Limitations</h2><p>Surface analyzes externally observable services and security-related configuration. It performs no active exploitation. DNS answers, redirects, timeouts, and a clean report do not prove security.</p></section><footer>Surface {version} · schema {schema}</footer></main></body></html>\n",
         target = escape_html(&report.target.original),
         status = report.status,
         started = escape_html(&report.started_at.to_string()),
@@ -1082,10 +1077,10 @@ mod tests {
         ScanStage, ScanStatus, ServiceKind, ServiceObservation, SkippedCheck, SpfObservation,
         SshAlgorithmSelections, SshIdentification, SshPosture, SshPostureOutcome, TlsObservation,
         TransportProtocol, WildcardDnsObservation, WildcardDnsRecordType, WildcardDnsStatus,
-        calculate_exposure, normalize_target,
+        calculate_exposure, generate_findings, normalize_target,
     };
 
-    use super::{ReportSection, render_html, render_json, render_terminal};
+    use super::{ReportRow, ReportSection, Tone, render_html, render_json, render_terminal};
 
     fn report(target: &str) -> ScanReport {
         ScanReport::not_started(
@@ -1164,7 +1159,7 @@ mod tests {
     }
 
     #[test]
-    fn human_renderers_share_visible_port_semantics() {
+    fn human_renderers_distinguish_replies_silence_and_timeouts() {
         let mut report = report("example.com");
         let ip = "192.0.2.1"
             .parse()
@@ -1179,17 +1174,24 @@ mod tests {
         report.hosts.push(HostObservation {
             ip,
             ports: vec![
+                port(53, TransportProtocol::Tcp, PortState::TimedOut),
                 port(80, TransportProtocol::Tcp, PortState::Open),
+                port(81, TransportProtocol::Tcp, PortState::Closed),
+                port(82, TransportProtocol::Tcp, PortState::Unreachable),
+                port(83, TransportProtocol::Tcp, PortState::Cancelled),
+                port(84, TransportProtocol::Tcp, PortState::Error),
                 port(53, TransportProtocol::Udp, PortState::OpenFiltered),
                 port(54, TransportProtocol::Udp, PortState::OpenFiltered),
-                port(81, TransportProtocol::Tcp, PortState::Closed),
+                port(56, TransportProtocol::Udp, PortState::OpenFiltered),
+                port(57, TransportProtocol::Udp, PortState::OpenFiltered),
+                port(58, TransportProtocol::Udp, PortState::Open),
             ],
         });
         report.services.push(ServiceObservation {
             transport: TransportProtocol::Udp,
             address: (ip, 53).into(),
             service: ServiceKind::Dns,
-            confidence: DetectionConfidence::High,
+            confidence: DetectionConfidence::Low,
             banner: None,
             protocol_details: BTreeMap::new(),
             ssh: None,
@@ -1198,20 +1200,89 @@ mod tests {
         let terminal = render_terminal(&report);
         let html = render_html(&report);
 
-        assert!(terminal.contains("80/tcp  open  unknown"));
-        assert!(terminal.contains("53/udp  open|filtered  DNS"));
-        assert!(!terminal.contains("54/udp"));
-        assert!(!terminal.contains("81/tcp"));
-        assert!(html.contains("<li>80/tcp open unknown</li>"));
-        assert!(html.contains("<li>53/udp open|filtered DNS</li>"));
-        assert!(!html.contains("54/udp"));
-        assert!(!html.contains("81/tcp"));
-
         let ports = ReportSection::Ports.text(&report);
-        assert!(ports.contains("Open or filtered: 2"));
-        assert!(ports.contains("53/udp: open|filtered"));
-        assert!(ports.contains("Not listed: 1 open|filtered without a service observation."));
-        assert!(!ports.contains("54/udp"));
+        for output in [&terminal, &html, &ports] {
+            assert!(output.contains("2 open · 4 open|filtered · 1 timeout"));
+            assert!(output.contains("1 closed · 1 unreachable · 1 error · 1 cancelled"));
+            assert!(output.contains("80/tcp"));
+            assert!(output.contains("58/udp"));
+            assert!(output.contains("53/udp"));
+            assert!(output.contains("DNS (hint)"));
+            assert!(output.contains("54/udp"));
+            assert!(output.contains("56–57/udp"));
+            assert!(!output.contains("81/tcp"));
+            assert!(!output.contains("55/udp"));
+        }
+        assert!(html.contains("<h2>Hosts and ports</h2>"));
+        assert!(ports.contains("53/tcp: timeout\n"));
+        assert!(ports.contains("53/udp: open|filtered  DNS (hint)"));
+        assert!(ports.contains("54/udp: open|filtered\n"));
+        assert!(ports.contains("56–57/udp: open|filtered\n"));
+        assert!(ports.contains("58/udp: open\n"));
+        assert!(ports.find("80/tcp") < ports.find("53/tcp"));
+        let json = ReportSection::Ports.json(&report).expect("port evidence");
+        assert_eq!(json.matches("\"open_filtered\"").count(), 4);
+        assert!(json.contains("\"timed_out\""));
+        assert!(json.contains("\"closed\""));
+    }
+
+    #[test]
+    fn only_a_matching_open_tcp_endpoint_gets_the_database_finding() {
+        let mut report = report("cedar.test");
+        for (ip, state) in [
+            ("2001:db8::1", PortState::Open),
+            ("2001:db8::2", PortState::TimedOut),
+        ] {
+            let ip = ip.parse().expect("test address");
+            let observation = |transport, state| PortObservation {
+                transport,
+                address: (ip, 5432).into(),
+                state,
+                latency_ms: None,
+                error: None,
+            };
+            report.hosts.push(HostObservation {
+                ip,
+                ports: vec![
+                    observation(TransportProtocol::Tcp, state),
+                    observation(TransportProtocol::Udp, PortState::OpenFiltered),
+                ],
+            });
+        }
+        report.status = ScanStatus::Completed;
+        report.completed_at = Some(report.started_at);
+        report.findings = generate_findings(
+            "cedar.test",
+            None,
+            &report.hosts,
+            &[],
+            &[],
+            &[],
+            report.started_at,
+        );
+        assert_eq!(report.findings.len(), 1);
+        let overview = ReportSection::Overview.text(&report);
+        assert!(overview.contains("High: [2001:db8::1]:5432"));
+        assert!(overview.contains("1 open · 2 open|filtered · 1 timeout"));
+        let ports = ReportSection::Ports.rows(&report, false);
+        let alerts: Vec<_> = ports
+            .iter()
+            .filter_map(|row| match row {
+                ReportRow::Field(label, text, Tone::Bad) => Some((label.as_str(), text.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            alerts,
+            [("5432/tcp", "open  ·  High: common database port")]
+        );
+        assert!(
+            ReportSection::Findings
+                .text(&report)
+                .contains("NET-DATABASE-EXPOSED")
+        );
+        report.findings.clear();
+        assert!(!ReportSection::Ports.text(&report).contains("database"));
     }
 
     #[test]

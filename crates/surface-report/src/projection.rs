@@ -1,11 +1,14 @@
 //! Shared semantic projections for report renderers.
 
-use surface_core::{
-    HostObservation, PartialSshAlgorithmSelections, PortState, ScanReport, ScanStatus,
-    ServiceObservation, SshAlgorithmSelections, SshPostureOutcome,
-};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::net::{IpAddr, SocketAddr};
 
-// Rust guideline compliant 2026-02-21
+use surface_core::{
+    DetectionConfidence, PartialSshAlgorithmSelections, PortObservation, PortState, ScanReport,
+    ScanStatus, ServiceKind, ServiceObservation, Severity, SshAlgorithmSelections,
+    SshPostureOutcome, TransportProtocol,
+};
 
 #[derive(Debug)]
 pub(crate) struct SshProjection<'a> {
@@ -36,38 +39,126 @@ pub(crate) struct LifecycleProjection {
 }
 
 #[derive(Debug)]
-pub(crate) struct PortProjection {
-    pub(crate) number: u16,
-    pub(crate) transport: &'static str,
-    pub(crate) state: &'static str,
-    pub(crate) service: String,
+pub(crate) struct HostPorts {
+    pub(crate) ip: IpAddr,
+    pub(crate) summary: String,
+    pub(crate) entries: Vec<PortProjection>,
 }
 
-pub(crate) fn ports(report: &ScanReport, host: &HostObservation) -> Vec<PortProjection> {
-    host.ports
+#[derive(Debug)]
+pub(crate) struct PortProjection {
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) state: PortState,
+    pub(crate) severity: Option<Severity>,
+}
+
+pub(crate) fn port_summary<'a>(ports: impl Iterator<Item = &'a PortObservation>) -> String {
+    let (mut open, mut uncertain, mut timeouts, mut closed) = (0_usize, 0_usize, 0_usize, 0_usize);
+    let (mut unreachable, mut errors, mut cancelled) = (0_usize, 0_usize, 0_usize);
+    for port in ports {
+        match port.state {
+            PortState::Open => open += 1,
+            PortState::OpenFiltered => uncertain += 1,
+            PortState::TimedOut => timeouts += 1,
+            PortState::Closed => closed += 1,
+            PortState::Unreachable => unreachable += 1,
+            PortState::Error => errors += 1,
+            PortState::Cancelled => cancelled += 1,
+        }
+    }
+    if open + uncertain + timeouts + closed + unreachable + errors + cancelled == 0 {
+        return "No port results".to_owned();
+    }
+    let mut summary = format!("{open} open");
+    for (count, label) in [
+        (uncertain, "open|filtered"),
+        (timeouts, if timeouts == 1 { "timeout" } else { "timeouts" }),
+        (closed, "closed"),
+        (unreachable, "unreachable"),
+        (errors, if errors == 1 { "error" } else { "errors" }),
+        (cancelled, "cancelled"),
+    ] {
+        if count > 0 {
+            let _ = write!(summary, " · {count} {label}");
+        }
+    }
+    summary
+}
+
+pub(crate) fn ports(report: &ScanReport) -> impl Iterator<Item = HostPorts> {
+    let services: BTreeMap<_, _> = report
+        .services
         .iter()
-        .filter_map(|port| {
-            let service = report.services.iter().find(|service| {
-                service.address == port.address && service.transport == port.transport
-            });
-            if port.state != PortState::Open
-                && !(port.state == PortState::OpenFiltered && service.is_some())
-            {
-                return None;
-            }
-            Some(PortProjection {
-                number: port.address.port(),
-                transport: port.transport.as_str(),
-                state: if port.state == PortState::Open {
-                    "open"
+        .filter(|s| s.service != ServiceKind::Unknown)
+        .map(|s| ((s.address, s.transport), s))
+        .collect();
+    let databases: BTreeMap<SocketAddr, Severity> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.id == "NET-DATABASE-EXPOSED")
+        .filter_map(|finding| Some((finding.target.parse().ok()?, finding.severity)))
+        .collect();
+
+    report.hosts.iter().map(move |host| {
+        let mut entries = Vec::new();
+        for (state, name) in [
+            (PortState::Open, "open"),
+            (PortState::OpenFiltered, "open|filtered"),
+            (PortState::TimedOut, "timeout"),
+        ] {
+            let mut matching = host.ports.iter().filter(|p| p.state == state).peekable();
+            while let Some(port) = matching.next() {
+                let first = port.address.port();
+                let mut last = first;
+                let mut detail = name.to_owned();
+                if state != PortState::TimedOut
+                    && let Some(service) = services.get(&(port.address, port.transport))
+                {
+                    let _ = write!(detail, "  {}", service.service);
+                    if service.confidence == DetectionConfidence::Low || state != PortState::Open {
+                        detail.push_str(" (hint)");
+                    }
+                } else if state != PortState::Open {
+                    // Coalesce consecutive silent ports, never gaps or named observations.
+                    while let Some(next) = matching.next_if(|next| {
+                        next.transport == port.transport
+                            && next.address.ip() == port.address.ip()
+                            && last.checked_add(1) == Some(next.address.port())
+                            && !services.contains_key(&(next.address, next.transport))
+                    }) {
+                        last = next.address.port();
+                    }
+                }
+                let severity = match (state, port.transport) {
+                    (PortState::Open, TransportProtocol::Tcp) => {
+                        databases.get(&port.address).copied()
+                    }
+                    _ => None,
+                };
+                if let Some(level) = severity {
+                    let _ = write!(detail, "  ·  {level:?}: common database port");
+                }
+                let transport = port.transport.as_str();
+                let label = if first == last {
+                    format!("{first}/{transport}")
                 } else {
-                    "open|filtered"
-                },
-                service: service
-                    .map_or_else(|| "unknown".to_owned(), |value| value.service.to_string()),
-            })
-        })
-        .collect()
+                    format!("{first}–{last}/{transport}")
+                };
+                entries.push(PortProjection {
+                    label,
+                    detail,
+                    state,
+                    severity,
+                });
+            }
+        }
+        HostPorts {
+            ip: host.ip,
+            summary: port_summary(host.ports.iter()),
+            entries,
+        }
+    })
 }
 
 pub(crate) fn lifecycle(report: &ScanReport) -> LifecycleProjection {

@@ -208,6 +208,12 @@ fn overview(rows: &mut Rows, report: &ScanReport) {
         ScanStatus::Interrupted => rows.mark("Status", "interrupted", Tone::Warning),
         ScanStatus::Failed => rows.mark("Status", "failed", Tone::Bad),
     }
+    if !report.hosts.is_empty() {
+        rows.field(
+            "Ports",
+            projection::port_summary(report.hosts.iter().flat_map(|host| &host.ports)),
+        );
+    }
     if let Some(dns) = &report.dns {
         for host in &dns.resolved_hosts {
             rows.field(if host.ip.is_ipv4() { "IPv4" } else { "IPv6" }, host.ip);
@@ -223,6 +229,9 @@ fn overview(rows: &mut Rows, report: &ScanReport) {
                 dns.mail.dmarc.first().and_then(|d| d.policy.as_deref()),
             );
         }
+    }
+    if report.completed_at.is_some() {
+        assessment(rows, report);
     }
     if !report.http.is_empty() || !report.tls.is_empty() {
         rows.heading("Web");
@@ -241,25 +250,6 @@ fn overview(rows: &mut Rows, report: &ScanReport) {
         for handshake in &report.tls {
             rows.optional("Protocol", handshake.protocol_version.as_deref());
             rows.check("TLS handshake", Some(handshake.handshake_succeeded));
-        }
-    }
-    if report.completed_at.is_some() {
-        rows.heading("Assessment");
-        if let Some(score) = &report.exposure_score {
-            let coverage = if score.incomplete {
-                "   limited coverage"
-            } else {
-                ""
-            };
-            rows.field("Score", format_args!("{} / 100{coverage}", score.value));
-        }
-        rows.field("Findings", report.findings.len());
-        for finding in report.findings.iter().take(3) {
-            rows.mark(
-                &format!("{:?}", finding.severity),
-                &finding.title,
-                severity_tone(finding.severity),
-            );
         }
     }
     if !report.errors.is_empty()
@@ -282,6 +272,33 @@ fn overview(rows: &mut Rows, report: &ScanReport) {
         rows.heading("Not checked");
         for skip in &report.skipped_checks {
             rows.field(&skip.check, &skip.reason);
+        }
+    }
+}
+
+fn assessment(rows: &mut Rows, report: &ScanReport) {
+    rows.heading("Assessment");
+    if let Some(score) = &report.exposure_score {
+        let coverage = if score.incomplete {
+            "   limited coverage"
+        } else {
+            ""
+        };
+        rows.field("Score", format_args!("{} / 100{coverage}", score.value));
+    }
+    rows.field("Findings", report.findings.len());
+    let target = report.target.identity();
+    for finding in report.findings.iter().take(3) {
+        let label = format!("{:?}", finding.severity);
+        let tone = severity_tone(finding.severity);
+        if finding.target == target || finding.target.is_empty() {
+            rows.mark(&label, &finding.title, tone);
+        } else {
+            rows.mark(
+                &label,
+                format_args!("{}  ·  {}", finding.target, finding.title),
+                tone,
+            );
         }
     }
 }
@@ -808,35 +825,16 @@ fn ip(rows: &mut Rows, report: &ScanReport) {
 }
 
 fn ports(rows: &mut Rows, report: &ScanReport) {
-    for host in &report.hosts {
+    for host in projection::ports(report) {
         rows.heading(&format!("Ports  ·  {}", host.ip));
-        rows.field("Checked", host.ports.len());
-        let open = host
-            .ports
-            .iter()
-            .filter(|p| p.state == PortState::Open)
-            .count();
-        rows.field("Open", open);
-        let uncertain = host
-            .ports
-            .iter()
-            .filter(|p| p.state == PortState::OpenFiltered)
-            .count();
-        if uncertain != 0 {
-            rows.field("Open or filtered", uncertain);
-        }
-        let visible = projection::ports(report, host);
-        let omitted = open + uncertain - visible.len();
-        if omitted != 0 {
-            rows.note(&format!(
-                "Not listed: {omitted} open|filtered without a service observation."
-            ));
-        }
-        for port in visible {
-            rows.field(
-                &format!("{}/{}", port.number, port.transport),
-                format_args!("{}   {}", port.state, port.service),
-            );
+        rows.field("Summary", host.summary);
+        for port in host.entries {
+            let tone = match port.severity {
+                Some(level) => severity_tone(level),
+                None if port.state == PortState::Open => Tone::Accent,
+                None => Tone::Normal,
+            };
+            rows.mark(&port.label, port.detail, tone);
         }
     }
 }
