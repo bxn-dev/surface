@@ -2,6 +2,21 @@
 
 Surface JSON reports use schema version `0.4.0`. Older reports remain readable, but semantic diffs reject comparisons across the `0.3.0` to `0.4.0` SSH schema change. Version `0.3.0` added UDP selections and transport-aware port and service observations; version `0.4.0` adds typed SSH posture and dedicated preflight/configuration lifecycle values.
 
+`surface all TARGET` produces a complete reloadable report with lookup coverage,
+not a full scan. Individual lookup commands and `surface TARGET --json` produce
+section JSON instead; these projections are not complete reloadable reports.
+The additive optional `intelligence.domain_registration` contains bounded
+public RDAP metadata for the registrable domain: `domain`, `registry`, optional
+`registrar`, `registered`, `updated`, `expires` and `delegation_signed`, plus
+`status` and `nameservers` lists. Older reports may omit it. It is administrative
+evidence, not proof of ownership or operational control.
+
+`http[].page` is optional. It records selected HTML declarations: `language`,
+`description`, `robots`, `canonical` (without a query or fragment), `viewport`,
+`generator`, `og_title` and `og_description`. These are self-reported hints,
+not verified claims. HTTP, SEO and Stack share the same bounded body sample.
+No link is followed to collect these fields, and the body is not stored.
+
 Top-level fields:
 
 | Field | Meaning |
@@ -38,7 +53,7 @@ Every pre-identification line and the SSH-2.0 or SSH-1.99 identification line mu
 
 `tls` observations add `cipher_suite`, `certificate_chain_length`, `leaf_certificate_sha256`, `public_key_bits`, and `subject_alt_names_truncated`. These fields default to `null`, `null`, `null`, `null`, and `false` when older JSON is read. Successful handshakes populate negotiated fields and validated certificate evidence. When the normal WebPKI verifier rejects a presented certificate, `handshake_succeeded` remains `false`, `certificate_trusted` and `hostname_matches` remain `null`, and the same bounded parsed certificate fields may still be populated; the validation error remains generic and sanitized. `leaf_certificate_sha256` is exactly 64 lowercase hexadecimal characters over the leaf DER; `public_key_bits` is present only when x509-parser reports a nonzero size. Surface records the peer-supplied chain length but inspects at most the first 16 certificates and at most 1,048,576 cumulative DER bytes. It retains at most 128 unique DNS SANs normalized to lowercase without a trailing root dot and canonical textual IPv4/IPv6 SANs. `subject_alt_names_truncated` is true when another unique supported SAN is omitted. Bound limitations appear in the observation's `errors`; certificate DER is dropped after parsing and never serialized, retained, or logged. Existing subject, issuer, serial, validity, public-key OID, and signature OID meanings are unchanged. Exact direct fields can additionally produce `TLS-CERT-WEAK-RSA-KEY`, `TLS-CERT-SHA1-SIGNATURE`, or `TLS-OBSOLETE-PROTOCOL`; all three are Medium/high-confidence and follow the existing severity-based exposure deduction. Unknown, zero, non-RSA, near-match OID, and nonexact protocol values produce none of these findings. The obsolete-protocol rule recognizes only `TLSv1_0` and `TLSv1_1`; current rustls negotiation remains TLS 1.2/1.3. No broad cipher finding is generated.
 
-No field contains ANSI escape sequences. Target-controlled banners, headers, bodies, errors, and HTML fields are capped or sanitized. Additive fields may appear within schema `0.1.x`; incompatible changes require a schema-version change.
+No field contains ANSI escape sequences. Target-controlled banners, headers, bodies, errors, and HTML fields are capped or sanitized. Additive fields may appear without a schema-version change; incompatible changes require a schema-version change.
 
 Optional SQLite history stores this complete JSON unchanged alongside normalized query metadata. Retrieval returns the original report schema version; persistence does not reinterpret or update historical content.
 

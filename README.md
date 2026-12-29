@@ -1,305 +1,167 @@
 # Surface
 
-Surface is an asynchronous command-line scanner for the externally observable
-services and security-related configuration of a domain, hostname, HTTP(S)
-URL, or IP address.
+Inspect a domain, URL, or IP from your terminal. Start with a quick lookup,
+move between tabs, or run a bounded exposure scan when you need more detail.
+The target-to-tabs workflow is inspired by [quien](https://github.com/retlehs/quien);
+Surface does not depend on it.
 
-It is a bounded exposure-assessment tool—not a complete vulnerability scanner,
-penetration-testing framework, security certification, or proof that a target
-is secure.
+![Offline terminal overview of a simulated cedar.test report](docs/assets/screenshots/terminal-report.png)
 
 > [!WARNING]
 > Use Surface only on systems you own or are explicitly authorized to assess.
 
-## Quick start
+## Get started
 
-Surface requires Rust 1.85 or newer.
+From this checkout, with the current stable Rust toolchain:
 
 ```bash
-git clone https://github.com/bxn-dev/surface.git surface-rs
-cd surface-rs
-cargo install --path crates/surface-cli
-surface version
-surface scan 127.0.0.1
+cargo install --locked --path crates/surface-cli
+surface
 ```
 
-The examples below use the loopback address, so they do not probe public
-infrastructure. Replace it only with a system you own or are authorized to
-assess. A typical scan uses the `common` TCP and UDP port presets:
+Enter a target at the prompt. Or open the supplied **simulated**, offline report
+without sending any requests:
+
+```bash
+surface view examples/cedar.json
+```
+
+`surface view` opens a read-only browser, or prints plain text when redirected.
+The `cedar.test` screenshots show synthetic data, not a real assessment.
+
+## Choose a workflow
+
+```bash
+surface 127.0.0.1                  # interactive lookup
+surface http://127.0.0.1:8080     # start with HTTP
+surface dns example.test          # targeted JSON lookup
+surface mail example.test --dkim-selector selector1
+surface all example.test > report.json
+surface scan 127.0.0.1 --tui -o scan.json -o scan.html
+surface view scan.json             # offline, read-only browser
+```
+
+Replace `example.test` with an authorized domain for a real lookup. A bare
+domain starts with WHOIS-style registration data from public RDAP; an IP starts
+with IP metadata; an HTTP(S) URL starts with HTTP. Tabs load on first use and
+reuse the result, including errors. `a` loads all applicable lookup groups and
+finalizes findings, without a port scan; for a bare IP it loads only IP
+metadata. `f` then opens findings.
+
+`surface all TARGET` writes a complete, reloadable Surface JSON report, but is
+still a lookup, not a scan. The focused `whois`, `dns`, `mail`, `tls`, `http`,
+`seo`, `stack`, and `ip` commands write section JSON. `surface TARGET --json`
+prints only the initial section, not the full report. `--plain` prints that
+section as text. Without a usable terminal, a supplied target falls back to
+plain text; without a target, a terminal is required.
+
+HTTP, SEO and Stack share one page load. You can check the title, canonical
+URL, Open Graph tags and software hints without fetching linked pages.
+
+![Mail tab with expanded SPF terms in the simulated offline report](docs/assets/screenshots/mail.png)
+
+![HTTP tab from a lookup against a local loopback server](docs/assets/screenshots/http.png)
+
+### Keyboard
+
+Use `Tab` / `Shift+Tab` or arrow keys to change tabs, and the highlighted
+letters for direct access. Scroll with arrows, `j` / `k`, or Page Up / Down.
+`?` shows help; `q` quits. `r` switches to the retained section JSON, not
+uncut upstream responses. In Mail, `x` expands local SPF terms. During a live
+lookup, `c` stops work and keeps partial observations; `n` starts a new target.
+Available tabs depend on the target and report.
+
+Set `SURFACE_THEME=light` or `SURFACE_THEME=dark` to select a theme;
+`COLORFGBG` can provide a terminal background hint. `NO_COLOR` disables color.
+
+## Full scans and reports
+
+`scan` runs the applicable built-in checks, including bounded TCP and UDP port
+discovery. Restrict its scope with `--only` or explicit ports:
 
 ```bash
 surface scan 127.0.0.1 --only dns,http,tls
-surface scan http://127.0.0.1/path --ports 80,443,8000-8100
-surface scan 127.0.0.1 --ports 1-1000 --udp-ports 1-1000 --global-timeout 30s
-```
-
-## Preview
-
-> [!NOTE]
-> Future screenshots will be added here.
-
-![Terminal scan report](docs/assets/screenshots/terminal-report.png)
-
-![HTML scan report](docs/assets/screenshots/html-report.png)
-
-## Features
-
-- IDNA-aware normalization of domains, hostnames, HTTP(S) URLs, IPv4, and IPv6.
-- DNS, mail-policy, DNSSEC, wildcard-DNS, dangling-CNAME, and bounded
-  authoritative AXFR observations.
-- Bounded TCP connect and UDP response scanning with selectable or complete
-  port ranges and centralized service probes.
-- Read-only HTTP analysis of same-origin, address-pinned endpoints, including
-  selected headers, cookies, metadata, redirects, bodies, and well-known files.
-- One normal validating TLS handshake per applicable implicit-TLS endpoint,
-  with bounded certificate evidence.
-- Bounded SSH identification and one KEXINIT exchange for already
-  identified SSH services; no authentication or completed key exchange.
-- Passive Certificate Transparency, supplied subdomain and DKIM observations,
-  administrative RDAP evidence, RIPE RIS route evidence, and offline
-  network/CVE correlations.
-- Evidence-backed findings kept separate from raw observations, deterministic
-  exposure scoring, and semantic report diffs.
-- Terminal, versioned JSON, self-contained HTML, SARIF 2.1.0, and CycloneDX 1.6
-  output, plus detached Ed25519 signatures.
-- Optional immutable SQLite history with retention, audit events, and verified
-  backup and restore.
-
-Surface does not implement raw packets, stealth, evasion, brute force,
-exploitation, crawling, directory enumeration, authentication, rate-limit
-bypass, or unrelated-host discovery.
-
-## Scanning
-
-By default, Surface runs every applicable built-in check. `--only` restricts a
-scan to selected groups; values are repeatable or comma-separated:
-`dns`, `ports`, `services`, `http`, `tls`, and `intelligence`. Required
-prerequisites are added automatically.
-
-Useful scan options:
-
-| Option | Description | Default |
-| --- | --- | --- |
-| `--ports` | `common`, `top-100`, `all`, comma-separated ports, or ranges | `common` |
-| `--udp-ports` | `common`, `top-100`, `all`, comma-separated ports, or ranges | `common` |
-| `--concurrency` | Maximum simultaneous network probes (`1`–`4096`) | `64` |
-| `--connect-timeout` | Per-connection timeout, such as `1500ms` or `2s` | `1500ms` |
-| `--request-timeout` | Per-request timeout | `5s` |
-| `--global-timeout` | Whole-scan timeout | `5m` |
-| `-o`, `--output` | Repeatable output path; format is inferred from its extension | — |
-| `--ipv4-only` / `--ipv6-only` | Restrict future address discovery | — |
-| `--quiet` / `--verbose` | Suppress diagnostics / enable later-phase debug logging | — |
-
-`common` and `top-100` are supported names for the built-in preset for each
-transport; they currently select the same bounded list.
-
-Each active stage has bounded input, concurrency, timeouts, a shared deadline,
-and cancellation support. Press `Ctrl+C` to stop a scan while preserving useful
-partial observations.
-
-UDP silence is reported as `open|filtered`, never definitively open. Port-based
-service names are low-confidence hints until protocol evidence confirms them.
-
-### Output behavior
-
-Surface always prints the concise terminal report to stdout. Each `-o`/`--output`
-path additionally receives its inferred report. With no explicit output, Surface
-also writes a complete, self-contained HTML report using the local date:
-`<safe-host-or-ip>-YYYY-MM-DD.html` for scans, `diff-YYYY-MM-DD.html` for diffs,
-and `scan-<SCAN_ID>-YYYY-MM-DD.html` for history. Existing names receive a
-`-2`, `-3`, and so on suffix. Progress is shown on stderr as an indeterminate
-phase spinner only when stderr is a terminal; totals are intentionally not
-shown, and `--quiet` disables it.
-`RUST_LOG` can override the default log filter.
-
-## Report formats and diffs
-
-| Format | Use |
-| --- | --- |
-| `terminal` | Concise observations, open ports, findings, and counts |
-| `json` | Complete transport-aware observations, findings, errors, and score; schema `0.4.0` |
-| `html` | Self-contained, escaped, print-friendly report with no remote assets or scripts |
-| `sarif` | SARIF 2.1.0 finding projection for code-scanning integrations |
-| `cyclonedx-json` | CycloneDX 1.6 observed-service inventory and vulnerability projection |
-
-SARIF and CycloneDX are intentionally lossy projections. Use Surface JSON when
-complete observations and errors are required.
-
-Output extensions are case-insensitive: `.html`/`.htm` selects HTML, `.json`
-selects complete Surface JSON, `.sarif`/`.sarif.json` selects SARIF, and
-`.cdx.json`, `.cyclonedx.json`, or `.cyclonedx` selects CycloneDX. A path with
-no extension gets `.html` appended. An unrecognized extension writes HTML to
-the requested path and emits a concise warning. `diff` supports only HTML and
-JSON files; SARIF and CycloneDX output paths are rejected.
-
-```bash
-surface scan 127.0.0.1 -o report.json -o report.html
-surface scan 127.0.0.1 -o report.sarif.json -o report.cdx.json
-
-surface scan 127.0.0.1 -o old.json
-surface scan 127.0.0.1 -o new.json
+surface scan 127.0.0.1 --ports 80,443 --udp-ports 53 --global-timeout 30s
 surface diff old.json new.json -o diff.html
-surface diff <OLD_SCAN_ID> <NEW_SCAN_ID> --database ./surface.db
-surface history show <SCAN_ID> --database ./surface.db -o show.json
 ```
 
-`surface diff` compares report files or two persisted scan IDs. File inputs are
-Surface JSON reports. Its terminal diff is always printed to stdout, while
-explicit `.json` or `.html` paths receive additional diff output.
+`--tui` opens the finished report only in a usable terminal and does not change
+file output. Without `-o`, scans also create a self-contained HTML report in the
+current directory. Repeat `-o` to write additional formats: `.json` for the
+complete report, `.html` for HTML, `.sarif.json` for SARIF, and `.cdx.json`
+for CycloneDX. SARIF and CycloneDX are lossy projections. Unknown extensions
+fall back to HTML with a warning.
 
-With an existing local report and 32-byte hexadecimal Ed25519 keys:
+![Self-contained HTML report generated by a local scan](docs/assets/screenshots/html-report.png)
 
-```bash
-surface report sign report.json --key private-key.hex --signature report.sig.json
-surface report verify report.json --signature report.sig.json --public-key public-key.hex
-```
-
-## Persistence and recovery
-
-SQLite persistence is opt-in. A normal one-shot scan does not open or require a
-database. Supply both `--persist` and `--database PATH` to store the complete
-immutable report:
+SQLite history is opt-in. A normal scan opens no database:
 
 ```bash
 surface scan 127.0.0.1 --persist --database ./surface.db
 surface history list --database ./surface.db
-surface history show <SCAN_ID> --database ./surface.db
+surface database backup --database ./surface.db --output ./surface.backup.db
+surface database verify --database ./surface.backup.db
+```
+
+<details>
+<summary>Signing, history, recovery, and scan inputs</summary>
+
+Sign exact report bytes with a 32-byte hexadecimal Ed25519 private key and
+verify the detached signature with the corresponding public key. Reformatting
+the report changes its bytes and invalidates the signature.
+
+```bash
+surface report sign scan.json --key private-key.hex --signature scan.sig.json
+surface report verify scan.json --signature scan.sig.json --public-key public-key.hex
+```
+
+Use an ID from `surface history list` to inspect a saved report. Preview
+retention candidates without deleting them:
+
+```bash
+surface history show <SCAN_ID> --database ./surface.db -o show.json
 surface history prune --database ./surface.db --older-than 180d --dry-run
 ```
 
-Replace the scan-ID placeholders with values from `history list`.
-History also supports `delete`, retention by `--keep-last`, age-based
-`--older-than`, `--preserve-high`, and `--dry-run`. Reports retain their
-original schema version. Deletions record audit events, and foreign-key
-dependent metadata is removed with the scan.
-
-Back up, verify, and restore a database with the recovery commands:
+Before restoring, verify the backup as shown above and close processes using the
+destination database. Restore is a separate operation that replaces it:
 
 ```bash
-surface database backup --database ./surface.db --output ./surface.backup.db
-surface database verify --database ./surface.backup.db
 surface database restore --database ./surface.db --input ./surface.backup.db
 ```
 
-Backups are integrity-checked and published atomically. Close processes using a
-database before restoring it.
+For a scan, `--intelligence-bundle PATH` supplies an offline intelligence
+bundle; `--subdomain HOST` and `--dkim-selector SELECTOR` supply explicit
+subdomains and DKIM selectors. The latter two options are repeatable.
 
-## Optional intelligence inputs
+</details>
 
-The full scan includes bounded passive intelligence where applicable. Operators
-can add explicitly supplied observations or an offline bundle:
+Run `surface --help`, `surface scan --help`, or a subcommand's `--help` for
+options, including report signing, history, and recovery.
 
-The example uses the reserved `.test` domain as a placeholder; use an
-authorized hostname for an actual intelligence run.
+## Scope and privacy
 
-```bash
-surface scan example.test \
-  --subdomain child.example.test \
-  --dkim-selector selector1 \
-  --intelligence-bundle intelligence.json
-```
+Active scan targets are explicit IPs and primary-target DNS A/AAAA results.
+MX/NS records, redirects, links, certificate names, and related domains do not
+expand that set. Lookup and scan requests can contact DNS, target services,
+public RDAP registries and other third-party intelligence providers; the target
+or its addresses may be disclosed to them. Results and generated files can
+contain sensitive infrastructure data.
 
-`SURFACE_CERTSPOTTER_API_KEY` is optional and can provide a higher CertSpotter
-API allowance. `SURFACE_WHOISXML_API_KEY` enables exact nameserver-pair reverse-
-NS correlation. Passive intelligence sends the target hostname to the
-configured third-party provider. Returned passive addresses and related names
-do not become active scan targets.
-
-## Exposure score
-
-Reports use deterministic score model `1.0` on a `0–100` scale. The score starts
-at 100 and deducts once for each unique finding rule ID and target:
-
-| Severity | Deduction |
-| --- | ---: |
-| Informational | 0 |
-| Low | 2 |
-| Medium | 7 |
-| High | 20 |
-| Critical | 35 |
-
-The result is clamped to `0–100` and classified as `Favorable` (85–100),
-`Review` (65–84), `Elevated` (35–64), or `Critical` (0–34). A score is not
-CVSS, a compromise probability, certification, or proof of security. Score
-completeness is independent of the numeric value: partial, interrupted,
-failed, and not-started scans are incomplete, and missing observations do not
-create deductions.
-
-## Safety boundaries and limitations
-
-> [!IMPORTANT]
-> Active targets are limited to explicit IPs and resolver-returned A/AAAA
-> addresses for the primary target. Resolver-observed CNAME edges may be
-> reported and already-resolved addresses may be deduplicated, but MX, NS, TXT,
-> redirects, page links, Certificate Transparency names, prefixes, and related
-> domains never expand the active target set.
-
-> [!CAUTION]
-> A clean report or a score of 100 does not prove that a target is secure.
-> Timeouts, uncertain service identification, CDN/reverse-proxy edges, and
-> application-context-dependent header recommendations require operator review.
-
-Important limits include:
-
-- DNSSEC uses local Hickory validation over selected primary-host A/AAAA
-  RRsets. Only cryptographic `Proof::Bogus` produces the high-severity DNSSEC
-  finding; resolver limitations and inconclusive results remain indeterminate.
-- Dangling-CNAME checks query selected A/AAAA records for at most 16 directly
-  observed primary-chain destinations. Only conclusive NXDOMAIN produces a
-  potential indicator; ownership, claimability, and takeover feasibility are
-  not tested.
-- Wildcard-DNS detection uses exactly two UUID-v4 child probes. Probe names and
-  raw answers are not retained or scanned, and detection is contextual routing
-  evidence rather than automatically a vulnerability.
-- AXFR is attempted only when primary-host SOA evidence and exact-owner NS
-  records establish one unambiguous zone. Transferred names and records are
-  never retained or scanned.
-- SSH selections are inferred from one bounded KEXINIT exchange before
-  completed key exchange. Surface performs no host-key retrieval,
-  authentication, channels, commands, or banner-based CVE inference.
-- TLS performs one normal validating handshake for each applicable implicit-TLS
-  endpoint. Certificate evidence is bounded; rejected certificates remain
-  rejected, and no broad cipher-weakness finding is inferred.
-- Offline CVE matches require exact recognized product/version evidence and are
-  candidates, not confirmed exploitable vulnerabilities. Surface does not
-  provide complete vulnerability coverage.
-
-See [`docs/limitations.md`](docs/limitations.md) for the full limitations and
-evidence rules.
+Surface does not crawl, authenticate, brute-force, exploit, or establish that a
+target is secure. Timeouts and incomplete evidence need review. See
+[limitations](docs/limitations.md) for the evidence and scope boundaries.
 
 ## Exit codes
 
-| Code | Meaning |
-| ---: | --- |
-| `0` | Command succeeded; a completed scan has no High or Critical findings |
-| `1` | Invalid CLI usage, target, or configuration |
-| `2` | Scan completed with a High or Critical finding |
-| `3` | Scan is incomplete/interrupted, or a scan/report/database/output operation failed; inspect any report that was written |
+`0` means success; `1` means invalid input or configuration; `2` means a
+completed scan has high or critical findings; `3` means incomplete or
+interrupted work, or an operation failed. Inspect any partial output.
 
-Help and version output also exit with `0`.
+## More information
 
-## Project documentation
-
-- [`docs/architecture.md`](docs/architecture.md) — crate responsibilities,
-  data flow, and active/passive boundaries.
-- [`docs/report-schema.md`](docs/report-schema.md) — JSON fields, schema
-  compatibility, and integration projections.
-- [`docs/scoring.md`](docs/scoring.md) — score calculation and completeness.
-- [`docs/database-schema.md`](docs/database-schema.md) — SQLite migrations,
-  history, retention, audit, backup, and restore behavior.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — development standards and required
-  checks.
-
-## Development verification
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo doc --workspace --no-deps
-cargo deny check
-cargo build --release
-```
-
-Keep changes within Surface's authorized defensive scope. CI must never scan
-external hosts; use deterministic local fixture servers and bounded test data.
+- [Architecture](docs/architecture.md)
+- [Report schema](docs/report-schema.md)
+- [Scoring](docs/scoring.md)
+- [Database and recovery](docs/database-schema.md)
+- [Contributing](CONTRIBUTING.md)

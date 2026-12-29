@@ -34,6 +34,12 @@ flowchart TD
 
 ## Crates
 
+The CLI also provides on-demand lookups: each requested group is loaded once
+and cached for the current target. `all` finalizes the applicable lookup groups
+without port discovery; a bare IP selects IP metadata only. The offline report
+browser reads an existing JSON report and performs no network requests. The
+full `scan` pipeline above is separate from both workflows.
+
 - `surface-core` — typed target/configuration, observations, bounded Tokio orchestration, errors, and deterministic findings. It has no terminal rendering.
 - `surface-report` — pure terminal/JSON/HTML, SARIF/CycloneDX, and semantic-diff rendering. HTML escapes all target-controlled data and loads no remote resources.
 - `surface-cli` — Clap arguments, progress, tracing setup, Ctrl+C cancellation, files/stdout, persistence, intelligence, signing, recovery, and exit codes.

@@ -21,6 +21,9 @@ All notable changes are documented here.
 
 ### Added
 
+- On-demand cached terminal lookups, focused JSON commands, a complete lookup
+  report without port discovery, and an offline JSON report browser.
+- Optional public domain RDAP registration metadata in lookup reports.
 - Default-on bounded RIPEstat network-info observations for up to eight eligible primary-DNS addresses, retaining coherent routed prefixes and up to four sorted RIPE RIS origin ASNs without selecting an owner or canonical origin, with pinned public DNS, four-request concurrency, strict response bounds, shared deadline/cancellation, and no target propagation.
 - Default-on bounded authoritative RDAP administrative registration evidence for up to eight eligible primary-DNS addresses, with IANA longest-prefix bootstrap selection, official-registry URL allowlisting, strict response bounds, and no target propagation.
 - Default-on bounded SSH identification and KEXINIT posture analysis for already identified TCP SSH services, with one deduplicated reconnect, RFC client-first inferred algorithm selections, compact sanitized terminal and escaped self-contained HTML posture sections, semantic diff/export coverage through existing service properties, a Medium/medium-confidence finding only for `complete_inferred` exact legacy selections, a bounded strong-first fallback tail through group1, DSS, Arcfour, and HMAC-MD5, per-endpoint indeterminate reasons, and no key exchange or authentication.
