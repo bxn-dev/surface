@@ -1,0 +1,220 @@
+{
+  "schema_version": "0.4.0",
+  "scanner_version": "0.3.0",
+  "scan_id": "ce4da020-d614-4228-a170-7657b31a0512",
+  "started_at": [2026, 363, 12, 8, 0, 0, 0, 0, 0],
+  "completed_at": [2026, 363, 12, 8, 2, 0, 0, 0, 0],
+  "target": {
+    "original": "cedar.test",
+    "hostname": "cedar.test",
+    "explicit_ip": null,
+    "scheme": null,
+    "explicit_port": null,
+    "initial_path": null
+  },
+  "configuration": {
+    "ports": [],
+    "udp_ports": [],
+    "concurrency": 1,
+    "connect_timeout_ms": 4000,
+    "request_timeout_ms": 4000,
+    "global_timeout_ms": 30000,
+    "ipv4_only": false,
+    "ipv6_only": false,
+    "authorization_acknowledged": true
+  },
+  "status": "completed",
+  "dns": {
+    "queried_name": "cedar.test",
+    "records": [
+      { "type": "a", "value": "192.0.2.18" },
+      { "type": "aaaa", "value": "2001:db8::18" },
+      { "type": "ns", "value": "ns1.cedar.test" },
+      { "type": "ns", "value": "ns2.cedar.test" },
+      { "type": "mx", "value": { "preference": 10, "exchange": "mail.cedar.test" } },
+      { "type": "mx", "value": { "preference": 20, "exchange": "backup.cedar.test" } },
+      { "type": "txt", "value": "v=spf1 ip4:192.0.2.32/28 include:send.cedar.test -all" },
+      { "type": "caa", "value": { "flags": 0, "tag": "issue", "value": "ca.example" } }
+    ],
+    "cname_chain": [],
+    "dangling_cnames": [],
+    "resolved_hosts": [
+      { "hostname": "cedar.test", "ip": "192.0.2.18", "source": "a_record" },
+      { "hostname": "cedar.test", "ip": "2001:db8::18", "source": "aaaa_record" }
+    ],
+    "mail": {
+      "mx_present": true,
+      "spf": {
+        "records": ["v=spf1 ip4:192.0.2.32/28 include:send.cedar.test -all"],
+        "terminal_policy": "-all"
+      },
+      "dmarc": [{
+        "record": "v=DMARC1; p=none; sp=reject; rua=mailto:reports@cedar.test; pct=100",
+        "policy": "none",
+        "subdomain_policy": "reject",
+        "percentage": 100,
+        "aggregate_reports": ["mailto:reports@cedar.test"],
+        "adkim": null,
+        "aspf": null
+      }],
+      "mta_sts": ["v=STSv1; id=20261210"],
+      "mta_sts_policy_available": null,
+      "tls_rpt": ["v=TLSRPTv1; rua=mailto:tls@cedar.test"]
+    },
+    "dnssec": {
+      "status": "secure",
+      "checked_rrsets": [
+        { "name": "cedar.test", "record_type": "a", "status": "secure" },
+        { "name": "cedar.test", "record_type": "aaaa", "status": "secure" }
+      ],
+      "errors": [],
+      "limitations": []
+    },
+    "authoritative_axfr": null,
+    "wildcard_dns": null,
+    "errors": []
+  },
+  "hosts": [],
+  "services": [],
+  "http": [{
+    "address": "192.0.2.18:443",
+    "url": "https://cedar.test/",
+    "final_url": "https://cedar.test/",
+    "status": 200,
+    "version": "HTTP/2.0",
+    "latency_ms": 184,
+    "redirects": [],
+    "headers": {
+      "cache-control": "public, max-age=300",
+      "content-language": "en",
+      "content-type": "text/html; charset=utf-8",
+      "server": "Caddy",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
+      "x-content-type-options": "nosniff"
+    },
+    "cookies": [{
+      "name": "locale",
+      "secure": true,
+      "http_only": true,
+      "same_site": "Lax",
+      "domain": null,
+      "path": "/"
+    }],
+    "title": "Cedar Field Guide — Pacific Northwest",
+    "page": {
+      "language": "en",
+      "description": "A field guide to the cedar forests of the Pacific Northwest.",
+      "robots": "index, follow",
+      "canonical": "https://cedar.test/",
+      "viewport": "width=device-width, initial-scale=1",
+      "generator": "Hugo",
+      "og_title": "Cedar Field Guide",
+      "og_description": "Explore the forests of the Pacific Northwest."
+    },
+    "body_bytes": 16204,
+    "body_truncated": false,
+    "robots_txt": true,
+    "security_txt": true,
+    "sitemap_xml": true,
+    "error": null
+  }],
+  "tls": [{
+    "address": "192.0.2.18:443",
+    "server_name": "cedar.test",
+    "handshake_succeeded": true,
+    "certificate_trusted": true,
+    "hostname_matches": true,
+    "protocol_version": "TLSv1_3",
+    "cipher_suite": "TLS13_AES_256_GCM_SHA384",
+    "alpn": "h2",
+    "certificate_chain_length": 2,
+    "subject": "CN=cedar.test",
+    "issuer": "CN=Example Test CA",
+    "serial_number": "18:20:26",
+    "valid_from_unix": 1796083200,
+    "valid_until_unix": 1803859200,
+    "subject_alt_names": ["cedar.test", "www.cedar.test"],
+    "public_key_algorithm": "EC",
+    "public_key_bits": 256,
+    "signature_algorithm": "ECDSA with SHA-256",
+    "errors": []
+  }],
+  "findings": [
+    {
+      "id": "MAIL-DMARC-MONITORING",
+      "title": "DMARC policy is monitoring-only",
+      "severity": "low",
+      "category": "mail",
+      "target": "cedar.test",
+      "description": "The observed DMARC p=none policy requests reporting without receiver enforcement.",
+      "evidence": [{
+        "location": "_dmarc TXT",
+        "observed": "v=DMARC1; p=none; sp=reject; rua=mailto:reports@cedar.test; pct=100"
+      }],
+      "remediation": "After validating mail sources, consider an enforcement policy appropriate for the domain.",
+      "references": [],
+      "confidence": "high"
+    },
+    {
+      "id": "HTTP-VERSION-DISCLOSURE",
+      "title": "Server implementation header disclosed",
+      "severity": "info",
+      "category": "http",
+      "target": "cedar.test",
+      "description": "The endpoint returned Server or X-Powered-By metadata; this is informational and does not prove a vulnerability.",
+      "evidence": [{ "location": "https://cedar.test/", "observed": "Caddy" }],
+      "remediation": "Remove unnecessary product/version detail where operationally practical.",
+      "references": [],
+      "confidence": "high"
+    }
+  ],
+  "exposure_score": {
+    "model_version": "1.0",
+    "value": 98,
+    "classification": "favorable",
+    "deductions": [{
+      "id": "finding:MAIL-DMARC-MONITORING:cedar.test",
+      "points": 2,
+      "reason": "DMARC policy is monitoring-only",
+      "finding_ids": ["MAIL-DMARC-MONITORING"],
+      "target": "cedar.test"
+    }],
+    "incomplete": true,
+    "limitations": [
+      "This configuration and exposure score is not proof of security.",
+      "The scan was incomplete; absent observations were not treated as safe."
+    ]
+  },
+  "intelligence": {
+    "subdomains": [],
+    "dkim": [
+      { "selector": "mail", "records": 1, "version": "DKIM1", "key_type": "rsa", "revoked": false, "malformed": false }
+    ],
+    "networks": [],
+    "cve_candidates": [],
+    "domain_registration": {
+      "domain": "cedar.test",
+      "registry": "rdap.registry.test",
+      "registrar": "Example Registrar",
+      "registered": "2019-04-16T12:00:00Z",
+      "updated": "2026-04-16T12:00:00Z",
+      "expires": "2028-04-16T12:00:00Z",
+      "status": ["client transfer prohibited"],
+      "nameservers": ["ns1.cedar.test", "ns2.cedar.test"],
+      "delegation_signed": true
+    },
+    "complete": true,
+    "errors": []
+  },
+  "skipped_checks": [
+    { "check": "ports", "reason": "not part of a lookup" },
+    { "check": "services", "reason": "not part of a lookup" },
+    { "check": "authoritative_axfr", "reason": "not part of a lookup" },
+    { "check": "wildcard_dns", "reason": "not part of a lookup" },
+    { "check": "dangling_cname", "reason": "not part of a lookup" },
+    { "check": "network_registration", "reason": "documentation addresses only" },
+    { "check": "bgp_origin", "reason": "documentation addresses only" }
+  ],
+  "errors": [],
+  "message": "Simulated offline example. No network observations were made."
+}

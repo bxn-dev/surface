@@ -1,3 +1,6 @@
+mod lookup;
+mod tui;
+
 use std::fmt;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -22,7 +25,7 @@ use surface_report::{
 use surface_storage::{
     HistoryFilter, RetentionPolicy, Storage, backup_database, restore_database, verify_database,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
@@ -35,16 +38,22 @@ const EXIT_INVALID_INPUT: u8 = 1;
 const EXIT_HIGH_FINDINGS: u8 = 2;
 const EXIT_SCAN_FAILED: u8 = 3;
 
-/// Analyzes externally observable services and security-related configuration.
+/// Inspect a domain, URL or IP. Run without a target to open the prompt.
 #[derive(Debug, Parser)]
-#[command(name = "surface", version, propagate_version = true, after_help = AUTHORIZED_USE_NOTICE)]
+#[command(name = "surface", version, propagate_version = true, args_conflicts_with_subcommands = true, after_help = AUTHORIZED_USE_NOTICE)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+    #[command(flatten)]
+    lookup: lookup::Options,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Lookup(lookup::Command),
+    /// Browses a saved JSON report offline.
+    View { report: PathBuf },
     /// Runs an authorized external exposure assessment.
     Scan(ScanArgs),
     /// Compares two report files or persisted scans.
@@ -103,6 +112,9 @@ struct ScanArgs {
     /// Writes additional reports; format is inferred from each filename.
     #[arg(short = 'o', long)]
     output: Vec<PathBuf>,
+    /// Browses the finished report in a terminal, without changing file output.
+    #[arg(long)]
+    tui: bool,
     /// Enables diagnostic logging in later scanning phases.
     #[arg(long, conflicts_with = "quiet")]
     verbose: bool,
@@ -339,18 +351,33 @@ async fn main() -> ExitCode {
         }
     };
 
-    init_logging(&cli.command);
-    match run(cli.command).await {
+    init_logging(cli.command.as_ref());
+    match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("surface: {error}");
+            eprintln!(
+                "surface: {}",
+                surface_report::clean_terminal(&error.message)
+            );
             ExitCode::from(error.exit_code)
         }
     }
 }
 
-async fn run(command: Command) -> Result<(), AppError> {
+async fn run(cli: Cli) -> Result<(), AppError> {
+    let Some(command) = cli.command else {
+        return cli.lookup.run().await;
+    };
     match command {
+        Command::Lookup(command) => command.run().await,
+        Command::View { report } => {
+            let report = load_report_file(report).await?;
+            if tui::available() {
+                tui::view(&report).await
+            } else {
+                lookup::print_text(&surface_report::render_lookup_text(&report))
+            }
+        }
         Command::Scan(arguments) => run_scan_command(arguments).await,
         Command::Diff(arguments) => run_diff_command(arguments).await,
         Command::History { command } => run_history_command(command).await,
@@ -679,8 +706,10 @@ async fn run_scan_command(arguments: ScanArgs) -> Result<(), AppError> {
     } else {
         None
     };
-    let terminal = render_terminal(&report);
-    print!("{terminal}");
+    let browse = arguments.tui && tui::available();
+    if !browse {
+        print!("{}", render_terminal(&report));
+    }
     if let Some(rendered) = default_html {
         let path = write_default_html_file(
             &safe_filename_component(&report.target.identity()),
@@ -697,7 +726,9 @@ async fn run_scan_command(arguments: ScanArgs) -> Result<(), AppError> {
         }
     }
 
-    let _ = arguments.verbose;
+    if browse {
+        tui::view(&report).await?;
+    }
     if let Some(error) = report_exit_error(&report) {
         return Err(error);
     }
@@ -994,24 +1025,28 @@ async fn run_diff_command(arguments: DiffArgs) -> Result<(), AppError> {
 
 async fn load_report_file(path: PathBuf) -> Result<ScanReport, AppError> {
     const MAX_REPORT_BYTES: u64 = 16 * 1_024 * 1_024;
-    let metadata = tokio::fs::metadata(&path).await.map_err(|error| {
+    let file = tokio::fs::File::open(&path).await.map_err(|error| {
         AppError::new(
-            format!("could not inspect '{}': {error}", path.display()),
+            format!("could not open '{}': {error}", path.display()),
             EXIT_SCAN_FAILED,
         )
     })?;
-    if metadata.len() > MAX_REPORT_BYTES {
+    let mut bytes = Vec::new();
+    file.take(MAX_REPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|error| {
+            AppError::new(
+                format!("could not read '{}': {error}", path.display()),
+                EXIT_SCAN_FAILED,
+            )
+        })?;
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
         return Err(AppError::new(
             format!("report '{}' exceeds 16 MiB", path.display()),
             EXIT_INVALID_INPUT,
         ));
     }
-    let bytes = tokio::fs::read(&path).await.map_err(|error| {
-        AppError::new(
-            format!("could not read '{}': {error}", path.display()),
-            EXIT_SCAN_FAILED,
-        )
-    })?;
     serde_json::from_slice(&bytes).map_err(|error| {
         AppError::new(
             format!("report '{}' is invalid: {error}", path.display()),
@@ -1400,10 +1435,12 @@ fn progress_bar(quiet: bool) -> ProgressBar {
     progress
 }
 
-fn init_logging(command: &Command) {
+fn init_logging(command: Option<&Command>) {
     let level = match command {
-        Command::Scan(arguments) if arguments.quiet => tracing_subscriber::filter::LevelFilter::OFF,
-        Command::Scan(arguments) if arguments.verbose => {
+        Some(Command::Scan(arguments)) if arguments.quiet => {
+            tracing_subscriber::filter::LevelFilter::OFF
+        }
+        Some(Command::Scan(arguments)) if arguments.verbose => {
             tracing_subscriber::filter::LevelFilter::DEBUG
         }
         _ => tracing_subscriber::filter::LevelFilter::ERROR,
@@ -1557,7 +1594,7 @@ mod tests {
         ])
         .unwrap_or_else(|error| panic!("{error}"));
 
-        let Command::Scan(arguments) = cli.command else {
+        let Some(Command::Scan(arguments)) = cli.command else {
             panic!("expected scan command");
         };
         assert_eq!(arguments.only, vec![ScanPart::Dns, ScanPart::Http]);
@@ -1569,15 +1606,17 @@ mod tests {
             "surface",
             "scan",
             "127.0.0.1",
+            "--tui",
             "-o",
             "report.html",
             "--output",
             "report.json",
         ])
         .unwrap_or_else(|error| panic!("{error}"));
-        let Command::Scan(arguments) = scan.command else {
+        let Some(Command::Scan(arguments)) = scan.command else {
             panic!("expected scan command");
         };
+        assert!(arguments.tui);
         assert_eq!(
             arguments.output,
             vec![PathBuf::from("report.html"), PathBuf::from("report.json")]
@@ -1595,7 +1634,7 @@ mod tests {
             "diff.json",
         ])
         .unwrap_or_else(|error| panic!("{error}"));
-        let Command::Diff(arguments) = files.command else {
+        let Some(Command::Diff(arguments)) = files.command else {
             panic!("expected diff command");
         };
         assert_eq!(arguments.output.len(), 2);
@@ -1619,9 +1658,9 @@ mod tests {
             "show.json",
         ])
         .unwrap_or_else(|error| panic!("{error}"));
-        let Command::History {
+        let Some(Command::History {
             command: HistoryCommand::Show { output, .. },
-        } = database.command
+        }) = database.command
         else {
             panic!("expected history show command");
         };
@@ -1872,14 +1911,12 @@ mod tests {
     async fn invalid_configuration_is_rejected_before_scanning() {
         let invalid = Cli::try_parse_from(["surface", "scan", "example.com", "--ports", "nope"])
             .unwrap_or_else(|error| panic!("{error}"));
-        let invalid_error = run(invalid.command)
-            .await
-            .expect_err("invalid ports must fail");
+        let invalid_error = run(invalid).await.expect_err("invalid ports must fail");
         assert_eq!(invalid_error.exit_code, EXIT_INVALID_INPUT);
 
         let wrong_family = Cli::try_parse_from(["surface", "scan", "::1", "--ipv4-only"])
             .unwrap_or_else(|error| panic!("{error}"));
-        let family_error = run(wrong_family.command)
+        let family_error = run(wrong_family)
             .await
             .expect_err("incompatible address family must fail");
         assert_eq!(family_error.exit_code, EXIT_INVALID_INPUT);

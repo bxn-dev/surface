@@ -3,6 +3,7 @@
 mod diff;
 mod exports;
 mod projection;
+mod sections;
 mod signing;
 
 use std::fmt::Write;
@@ -16,6 +17,8 @@ pub use diff::{
 };
 #[doc(inline)]
 pub use exports::{render_cyclonedx, render_sarif};
+#[doc(inline)]
+pub use sections::{ReportRow, ReportSection, Tone, render_lookup_text};
 pub use signing::{SignatureEnvelope, VerificationError, decode_key, sign_bytes, verify_bytes};
 
 // Rust guideline compliant 2026-02-21
@@ -249,14 +252,13 @@ pub fn render_terminal(report: &ScanReport) -> String {
         }
     }
 
-    if let Some(related) = report
+    if let Some(provider) = report
         .intelligence
         .as_ref()
         .and_then(|intelligence| intelligence.related_domains.as_ref())
+        .and_then(|related| related.provider.as_ref())
     {
-        if let Some(provider) = &related.provider {
-            let _ = writeln!(output, "\nProvider: {}", clean_terminal(provider));
-        }
+        let _ = writeln!(output, "\nProvider: {}", clean_terminal(provider));
     }
 
     if let Some(score) = &report.exposure_score {
@@ -977,11 +979,15 @@ fn bounded_ssh_value(value: Option<&str>) -> String {
         .collect()
 }
 
-pub(crate) fn clean_terminal(value: &str) -> String {
+/// Replaces controls and bidirectional overrides before printing untrusted text.
+#[must_use]
+pub fn clean_terminal(value: &str) -> String {
     value
         .chars()
         .map(|character| {
-            if character.is_control() {
+            if character.is_control()
+                || matches!(character, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
                 ' '
             } else {
                 character
@@ -1079,7 +1085,7 @@ mod tests {
         calculate_exposure, normalize_target,
     };
 
-    use super::{render_html, render_json, render_terminal};
+    use super::{ReportSection, render_html, render_json, render_terminal};
 
     fn report(target: &str) -> ScanReport {
         ScanReport::not_started(
@@ -1200,6 +1206,12 @@ mod tests {
         assert!(html.contains("<li>53/udp open|filtered DNS</li>"));
         assert!(!html.contains("54/udp"));
         assert!(!html.contains("81/tcp"));
+
+        let ports = ReportSection::Ports.text(&report);
+        assert!(ports.contains("Open or filtered: 2"));
+        assert!(ports.contains("53/udp: open|filtered"));
+        assert!(ports.contains("Not listed: 1 open|filtered without a service observation."));
+        assert!(!ports.contains("54/udp"));
     }
 
     #[test]
@@ -1705,6 +1717,7 @@ mod tests {
             cookies: Vec::new(),
             title: None,
             body_bytes: 0,
+            page: None,
             body_truncated: false,
             robots_txt: None,
             security_txt: None,

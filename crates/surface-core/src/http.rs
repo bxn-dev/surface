@@ -1,5 +1,9 @@
 //! Bounded HTTP endpoint inspection without crawling.
 
+mod page;
+
+pub use page::PageMetadata;
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -19,7 +23,7 @@ const MAX_COOKIES: usize = 64;
 const MAX_HEADER_BYTES: usize = 4_096;
 const MAX_REDIRECTS: usize = 5;
 const USER_AGENT: &str = "Surface/0.1 (+authorized-security-assessment)";
-const SECURITY_HEADERS: &[&str] = &[
+const SELECTED_HEADERS: &[&str] = &[
     "strict-transport-security",
     "content-security-policy",
     "x-content-type-options",
@@ -32,6 +36,10 @@ const SECURITY_HEADERS: &[&str] = &[
     "server",
     "x-powered-by",
     "content-type",
+    "content-encoding",
+    "content-language",
+    "cache-control",
+    "x-robots-tag",
 ];
 
 /// Parsed security-relevant cookie attributes.
@@ -85,6 +93,9 @@ pub struct HttpObservation {
     pub cookies: Vec<CookieObservation>,
     /// Safely extracted page title.
     pub title: Option<String>,
+    /// Metadata observed in the bounded HTML sample, not the response body itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageMetadata>,
     /// Number of retained response-body bytes.
     pub body_bytes: usize,
     /// Whether the body exceeded the retention limit.
@@ -162,46 +173,44 @@ async fn inspect(
     request_timeout: Duration,
     cancellation: CancellationToken,
 ) -> Option<HttpObservation> {
-    tokio::select! {
-        () = cancellation.cancelled() => None,
-        observation = inspect_inner(target, service, request_timeout) => Some(observation),
-    }
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one bounded request flow retains redirect and body state"
-)]
-async fn inspect_inner(
-    target: &NormalizedTarget,
-    service: &ServiceObservation,
-    request_timeout: Duration,
-) -> HttpObservation {
     let scheme =
         if service.service == ServiceKind::Https || matches!(service.address.port(), 443 | 8443) {
             "https"
         } else {
             "http"
         };
+    let mut observation = None;
+    tokio::select! {
+        biased;
+        () = cancellation.cancelled() => {}
+        () = inspect_endpoint(target, service.address, scheme, request_timeout, &mut observation) => {}
+    }
+    observation
+}
+
+pub(crate) async fn inspect_endpoint(
+    target: &NormalizedTarget,
+    address: SocketAddr,
+    scheme: &str,
+    request_timeout: Duration,
+    result: &mut Option<HttpObservation>,
+) {
     let hostname = target.hostname.as_deref().unwrap_or_else(|| {
-        if service.address.is_ipv6() {
+        if address.is_ipv6() {
             "[::1]"
         } else {
             "127.0.0.1"
         }
     });
     let path = target.initial_path.as_deref().unwrap_or("/");
-    let url_text = format!(
-        "{scheme}://{}:{}{path}",
-        url_host(hostname),
-        service.address.port()
-    );
+    let url_text = format!("{scheme}://{}:{}{path}", url_host(hostname), address.port());
     let Ok(initial_url) = Url::parse(&url_text) else {
-        return error_observation(
-            service.address,
+        *result = Some(error_observation(
+            address,
             url_text,
             "could not construct endpoint URL",
-        );
+        ));
+        return;
     };
     let mut builder = Client::builder()
         .no_proxy()
@@ -209,65 +218,111 @@ async fn inspect_inner(
         .timeout(request_timeout)
         .redirect(redirect::Policy::none());
     if target.explicit_ip.is_none() {
-        builder = builder.resolve(hostname, service.address);
+        builder = builder.resolve(hostname, address);
     }
     let Ok(client) = builder.build() else {
-        return error_observation(
-            service.address,
+        *result = Some(error_observation(
+            address,
             url_text,
             "could not initialize HTTP client",
-        );
+        ));
+        return;
     };
 
+    let Some(response) = get_page(&client, &initial_url, address, result).await else {
+        return;
+    };
+    if let Some(observation) = result {
+        read_body(response, observation).await;
+        observation.robots_txt = check_path(&client, &initial_url, "/robots.txt").await;
+        observation.security_txt =
+            check_path(&client, &initial_url, "/.well-known/security.txt").await;
+        observation.sitemap_xml = check_path(&client, &initial_url, "/sitemap.xml").await;
+    }
+}
+
+async fn get_page(
+    client: &Client,
+    initial_url: &Url,
+    address: SocketAddr,
+    result: &mut Option<HttpObservation>,
+) -> Option<reqwest::Response> {
     let started = Instant::now();
     let mut current = initial_url.clone();
-    let mut redirects = Vec::new();
-    let response = loop {
-        let result = client.get(current.clone()).send().await;
-        let Ok(response) = result else {
-            let message = result.err().map_or_else(
-                || "HTTP request failed".to_owned(),
-                |error| error.to_string(),
-            );
-            return error_observation(
-                service.address,
-                initial_url.to_string(),
-                &sanitize(&message),
-            );
+    loop {
+        let response = match client.get(current.clone()).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(previous) = result {
+                    previous.error = Some(sanitize(&message));
+                } else {
+                    *result = Some(error_observation(
+                        address,
+                        initial_url.to_string(),
+                        &message,
+                    ));
+                }
+                return None;
+            }
         };
-        if !response.status().is_redirection() || redirects.len() >= MAX_REDIRECTS {
-            break response;
+        // Keep the last received response if the next hop, body or path check stalls.
+        let redirects = result
+            .take()
+            .map_or_else(Vec::new, |previous| previous.redirects);
+        let observation = result.insert(HttpObservation {
+            address,
+            url: initial_url.to_string(),
+            final_url: Some(current.to_string()),
+            status: Some(response.status().as_u16()),
+            version: Some(format!("{:?}", response.version())),
+            latency_ms: u64::try_from(started.elapsed().as_millis()).ok(),
+            redirects,
+            headers: selected_headers(response.headers()),
+            cookies: parse_cookies(response.headers()),
+            title: None,
+            page: None,
+            body_bytes: 0,
+            body_truncated: true,
+            robots_txt: None,
+            security_txt: None,
+            sitemap_xml: None,
+            error: None,
+        });
+        if !response.status().is_redirection() || observation.redirects.len() >= MAX_REDIRECTS {
+            return Some(response);
         }
-        let Some(location) = response
+        let Some(next) = response
             .headers()
             .get(LOCATION)
             .and_then(|value| value.to_str().ok())
+            .and_then(|location| current.join(location).ok())
+            .filter(|url| url.username().is_empty() && url.password().is_none())
         else {
-            break response;
+            return Some(response);
         };
-        let Ok(next) = current.join(location) else {
-            break response;
-        };
-        redirects.push(RedirectObservation {
+        observation.redirects.push(RedirectObservation {
             from: current.to_string(),
             status: response.status().as_u16(),
             to: next.to_string(),
         });
-        if !same_origin(&initial_url, &next) {
-            break response;
+        if !same_origin(initial_url, &next) {
+            return Some(response);
         }
         current = next;
-    };
+    }
+}
 
-    let status = response.status();
-    let version = format!("{:?}", response.version());
-    let headers = selected_headers(response.headers());
-    let cookies = parse_cookies(response.headers());
+async fn read_body(response: reqwest::Response, observation: &mut HttpObservation) {
     let mut body = Vec::new();
     let mut truncated = false;
     let mut chunks = response.bytes_stream();
     while let Some(chunk) = chunks.next().await {
-        let Ok(chunk) = chunk else { break };
+        let Ok(chunk) = chunk else {
+            truncated = true;
+            observation.error = Some("HTTP body transfer incomplete".to_owned());
+            break;
+        };
         let remaining = MAX_BODY_BYTES.saturating_sub(body.len());
         if chunk.len() > remaining {
             body.extend_from_slice(&chunk[..remaining]);
@@ -275,30 +330,23 @@ async fn inspect_inner(
             break;
         }
         body.extend_from_slice(&chunk);
+        observation.body_bytes = body.len();
     }
-    let title = extract_title(&body);
-    let robots_txt = check_path(&client, &initial_url, "/robots.txt").await;
-    let security_txt = check_path(&client, &initial_url, "/.well-known/security.txt").await;
-    let sitemap_xml = check_path(&client, &initial_url, "/sitemap.xml").await;
-
-    HttpObservation {
-        address: service.address,
-        url: initial_url.to_string(),
-        final_url: Some(current.to_string()),
-        status: Some(status.as_u16()),
-        version: Some(version),
-        latency_ms: u64::try_from(started.elapsed().as_millis()).ok(),
-        redirects,
-        headers,
-        cookies,
-        title,
-        body_bytes: body.len(),
-        body_truncated: truncated,
-        robots_txt,
-        security_txt,
-        sitemap_xml,
-        error: None,
+    let media_type = observation
+        .headers
+        .get("content-type")
+        .map(|value| value.split(';').next().unwrap_or_default().trim());
+    if media_type.is_none_or(|mime| {
+        mime.eq_ignore_ascii_case("text/html") || mime.eq_ignore_ascii_case("application/xhtml+xml")
+    }) && observation
+        .headers
+        .get("content-encoding")
+        .is_none_or(|value| value.eq_ignore_ascii_case("identity"))
+    {
+        (observation.title, observation.page) = page::parse(&body);
     }
+    observation.body_bytes = body.len();
+    observation.body_truncated = truncated;
 }
 
 async fn check_path(client: &Client, base: &Url, path: &str) -> Option<bool> {
@@ -315,7 +363,7 @@ async fn check_path(client: &Client, base: &Url, path: &str) -> Option<bool> {
 }
 
 fn selected_headers(headers: &HeaderMap) -> BTreeMap<String, String> {
-    SECURITY_HEADERS
+    SELECTED_HEADERS
         .iter()
         .filter_map(|name| {
             headers
@@ -364,19 +412,6 @@ fn parse_cookie(value: &str) -> Option<CookieObservation> {
     Some(cookie)
 }
 
-fn extract_title(body: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(body);
-    let lowercase = text.to_ascii_lowercase();
-    let start = lowercase.find("<title")?;
-    let content_start = start + lowercase[start..].find('>')? + 1;
-    let end = content_start + lowercase[content_start..].find("</title>")?;
-    let title = text[content_start..end]
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!title.is_empty()).then(|| cap(&title, 512))
-}
-
 fn same_origin(initial: &Url, next: &Url) -> bool {
     initial.scheme() == next.scheme()
         && initial.host_str() == next.host_str()
@@ -403,6 +438,7 @@ fn error_observation(address: SocketAddr, url: String, message: &str) -> HttpObs
         headers: BTreeMap::new(),
         cookies: Vec::new(),
         title: None,
+        page: None,
         body_bytes: 0,
         body_truncated: false,
         robots_txt: None,
@@ -433,7 +469,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_util::sync::CancellationToken;
 
-    use super::{analyze_http, extract_title, parse_cookie, same_origin};
+    use super::{analyze_http, page, parse_cookie, same_origin};
     use crate::{DetectionConfidence, ServiceKind, ServiceObservation, normalize_target};
 
     #[test]
@@ -460,10 +496,12 @@ mod tests {
     #[test]
     fn extracts_bounded_plain_title() {
         assert_eq!(
-            extract_title(b"<html><title> Surface  Test </title></html>").as_deref(),
+            page::parse(b"<html><title> Surface  Test </title></html>")
+                .0
+                .as_deref(),
             Some("Surface Test")
         );
-        assert!(extract_title(b"no title").is_none());
+        assert_eq!(page::parse(b"no title"), (None, None));
     }
 
     #[tokio::test]
@@ -569,6 +607,6 @@ mod tests {
         )
         .await;
         server.abort();
-        assert!(observations.is_empty());
+        assert_eq!(observations, []);
     }
 }

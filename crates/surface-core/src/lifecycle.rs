@@ -3,9 +3,10 @@
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::findings::{self, Endpoints};
 use crate::{
     DnssecStatus, ScanError, ScanErrorKind, ScanProgress, ScanReport, ScanSelection, ScanStage,
-    ScanStatus, SkippedCheck, WildcardDnsStatus, calculate_exposure, generate_findings,
+    ScanStatus, SkippedCheck, WildcardDnsStatus, calculate_exposure,
 };
 
 pub(crate) fn add_skipped_check(report: &mut ScanReport, check: &str, reason: &str) {
@@ -104,6 +105,7 @@ pub(crate) fn finalize(
     cancellation: &CancellationToken,
     deadline: Instant,
     progress: &impl Fn(ScanProgress),
+    endpoints: impl FnOnce(&ScanReport) -> Endpoints<'_>,
 ) {
     if report.completed_at.is_some() {
         return;
@@ -136,7 +138,7 @@ pub(crate) fn finalize(
         settle(report);
     }
     progress(ScanProgress::Started(ScanStage::Findings));
-    report.findings = generate_findings(
+    report.findings = findings::interpret(
         report
             .target
             .hostname
@@ -144,7 +146,7 @@ pub(crate) fn finalize(
             .unwrap_or(&report.target.original),
         report.dns.as_ref(),
         &report.hosts,
-        &report.services,
+        endpoints(report),
         &report.http,
         &report.tls,
         time::OffsetDateTime::now_utc(),

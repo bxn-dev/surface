@@ -2,7 +2,7 @@
 
 ## Workspace
 
-- This is a Rust 2024 workspace requiring Rust 1.85+. `rust-toolchain.toml` selects stable with `clippy` and `rustfmt`.
+- This is a Rust 2024 workspace. See `workspace.package.rust-version` in `Cargo.toml` for the minimum Rust version. Keep the stable toolchain in `rust-toolchain.toml` and `.github/workflows/ci.yml` in sync, including `clippy` and `rustfmt`.
 - `surface-core` owns scan models, target normalization, bounded network stages, and findings. Keep it independent of rendering, storage, and process behavior.
 - `surface-report` owns deterministic terminal/JSON/HTML/SARIF/CycloneDX output, signing, scoring, and semantic diffs.
 - `surface-storage` owns SQLite history, retention, audit, backup, and restore. `surface-cli` is the `surface` binary and orchestrates the other crates.

@@ -21,14 +21,18 @@ use crate::{
     DnsObservation, ScanReport, ScanStatus, SkippedCheck, analyze_dns, lookup_txt, normalize_target,
 };
 
+mod domain;
 mod http;
+
+pub use domain::DomainRegistration;
+pub(crate) use domain::lookup_registration;
 
 use self::http::{
     FetchError, PinnedClients, get_bounded, get_bounded_with_bearer, is_public_destination,
 };
 
 const MAX_SUBDOMAINS: usize = 32;
-const MAX_SELECTORS: usize = 32;
+pub(crate) const MAX_SELECTORS: usize = 32;
 const MAX_BUNDLE_ENTRIES: usize = 100_000;
 const MAX_RELATED_DOMAINS: usize = 300;
 const MAX_REVERSE_NS_RESPONSE_BYTES: usize = 1_048_576;
@@ -156,6 +160,9 @@ pub struct IntelligenceObservation {
     pub related_domains: Option<RelatedDomainsObservation>,
     #[serde(default)]
     pub certificate_transparency: Option<CertificateTransparencyObservation>,
+    /// Registry metadata without personal contacts or raw responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain_registration: Option<DomainRegistration>,
     /// Administrative IP-allocation evidence from authoritative RDAP registries.
     #[serde(default)]
     pub network_registrations: Vec<NetworkRegistrationObservation>,
@@ -2081,15 +2088,15 @@ fn correlate_networks(report: &ScanReport, bundle: &IntelligenceBundle) -> Vec<N
 fn correlate_cves(report: &ScanReport, bundle: &IntelligenceBundle) -> Vec<CveCandidate> {
     let mut products = BTreeSet::new();
     for service in &report.services {
-        if let Some(banner) = &service.banner {
-            if let Some(rest) = banner.strip_prefix("SSH-2.0-OpenSSH_") {
-                let version = rest
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or(rest)
-                    .replace('p', ".");
-                products.insert(("openssh".to_owned(), version));
-            }
+        if let Some(banner) = &service.banner
+            && let Some(rest) = banner.strip_prefix("SSH-2.0-OpenSSH_")
+        {
+            let version = rest
+                .split_whitespace()
+                .next()
+                .unwrap_or(rest)
+                .replace('p', ".");
+            products.insert(("openssh".to_owned(), version));
         }
     }
     let mut output = bundle
@@ -2191,7 +2198,7 @@ fn parse_prefix(value: &str) -> Result<Prefix, String> {
         length,
     })
 }
-fn validate_selector(value: &str) -> Result<(), String> {
+pub(crate) fn validate_selector(value: &str) -> Result<(), String> {
     if value.is_empty()
         || value.len() > 63
         || !value
@@ -2799,7 +2806,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(no_route.complete);
         assert!(no_route.prefix.is_none());
-        assert!(no_route.origin_asns.is_empty());
+        assert_eq!(no_route.origin_asns, Vec::<u32>::new());
 
         let single = parse_bgp_response(
             &network_info("8.8.8.7/24", serde_json::json!(["15169", "15169"])),
@@ -2897,13 +2904,13 @@ mod tests {
             parse_bgp_response(&network_info("8.8.8.0/24", serde_json::json!([])), address)
                 .unwrap_or_else(|error| panic!("{error}"));
         assert!(!no_origins.complete);
-        assert!(no_origins.origin_asns.is_empty());
+        assert_eq!(no_origins.origin_asns, Vec::<u32>::new());
         let no_prefix =
             parse_bgp_response(&network_info("", serde_json::json!(["15169"])), address)
                 .unwrap_or_else(|error| panic!("{error}"));
         assert!(!no_prefix.complete);
         assert!(no_prefix.prefix.is_none());
-        assert!(no_prefix.origin_asns.is_empty());
+        assert_eq!(no_prefix.origin_asns, Vec::<u32>::new());
     }
 
     #[test]
@@ -3222,7 +3229,7 @@ mod tests {
                 .iter()
                 .any(|value| value.contains("observer-dependent"))
         );
-        assert!(report.skipped_checks.is_empty());
+        assert_eq!(report.skipped_checks, []);
     }
 
     #[tokio::test]
@@ -3468,7 +3475,7 @@ mod tests {
         .await;
         assert_eq!(cancelled.status, ScanStatus::Interrupted);
         assert_eq!(cancelled.skipped_checks[0].reason, "scan interrupted");
-        assert!(requests.finish().await.is_empty());
+        assert_eq!(requests.finish().await, Vec::<String>::new());
     }
 
     #[test]
@@ -3827,7 +3834,7 @@ mod tests {
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(cancelled.status, ScanStatus::Interrupted);
         assert_eq!(cancelled.skipped_checks[0].reason, "scan interrupted");
-        assert!(requests.finish().await.is_empty());
+        assert_eq!(requests.finish().await, Vec::<String>::new());
     }
 
     #[test]
@@ -3877,8 +3884,8 @@ mod tests {
             }"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        assert!(observation.network_registrations.is_empty());
-        assert!(observation.bgp_routes.is_empty());
+        assert_eq!(observation.network_registrations, []);
+        assert_eq!(observation.bgp_routes, []);
     }
 
     #[test]
@@ -4343,7 +4350,7 @@ mod tests {
         .expect("cancellation must return retained intelligence evidence");
 
         assert!(!observation.complete);
-        assert!(observation.subdomains.is_empty());
+        assert_eq!(observation.subdomains, []);
         assert_eq!(
             observation.errors,
             ["intelligence collection was cancelled"]

@@ -1,5 +1,14 @@
 # Limitations
 
+- On-demand lookups do not perform port discovery. `all` loads applicable lookup
+  groups, not the full scan pipeline; for a bare IP it collects IP metadata only.
+  Findings are finalized from the observations collected, not evidence of full
+  scan coverage.
+- Domain WHOIS-style lookup uses public RDAP for an ICANN registrable domain,
+  selected via the public suffix list and IANA DNS bootstrap. Registry data is
+  administrative metadata, not proof of control. Unsupported domains, failures,
+  and absent fields do not establish that a domain is unregistered.
+
 - A TCP timeout records only that the connection deadline elapsed; it does not prove firewall filtering.
 - UDP is connectionless: a response proves reachability, an ICMP rejection can prove closure, but silence is reported as `open|filtered`. WireGuard intentionally ignores unauthenticated probes, so port 51820 can remain only a hint.
 - Service identification uses safe banners, fixed read-only protocol discovery exchanges, TLS success, and port hints. Port assignments—including Wikipedia/IANA/vendor-derived names—are candidates, not proof; shared and customized ports remain ambiguous.

@@ -242,16 +242,7 @@ pub async fn analyze_tls(
     handshake_timeout: Duration,
     cancellation: &CancellationToken,
 ) -> Vec<TlsObservation> {
-    let root_store = Arc::new(
-        webpki_roots::TLS_SERVER_ROOTS
-            .iter()
-            .cloned()
-            .collect::<RootCertStore>(),
-    );
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let Ok(verifier) =
-        WebPkiServerVerifier::builder_with_provider(root_store, provider.clone()).build()
-    else {
+    let Some((provider, verifier)) = trusted_verifier() else {
         return Vec::new();
     };
     analyze_tls_with_verifier(
@@ -262,6 +253,38 @@ pub async fn analyze_tls(
         cancellation,
         provider,
         verifier,
+    )
+    .await
+}
+
+fn trusted_verifier() -> Option<(Arc<CryptoProvider>, Arc<WebPkiServerVerifier>)> {
+    let root_store = Arc::new(
+        webpki_roots::TLS_SERVER_ROOTS
+            .iter()
+            .cloned()
+            .collect::<RootCertStore>(),
+    );
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = WebPkiServerVerifier::builder_with_provider(root_store, provider.clone())
+        .build()
+        .ok()?;
+    Some((provider, verifier))
+}
+
+pub(crate) async fn inspect_endpoint(
+    address: SocketAddr,
+    server_name: String,
+    handshake_timeout: Duration,
+    cancellation: &CancellationToken,
+) -> Option<TlsObservation> {
+    let (provider, verifier) = trusted_verifier()?;
+    inspect(
+        provider,
+        verifier,
+        address,
+        server_name,
+        handshake_timeout,
+        cancellation.clone(),
     )
     .await
 }
@@ -846,7 +869,7 @@ mod tests {
         assert_eq!(observation.public_key_bits, Some(256));
         assert_eq!(observation.subject_alt_names, ["localhost"]);
         assert!(!observation.subject_alt_names_truncated);
-        assert!(observation.errors.is_empty());
+        assert_eq!(observation.errors, Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -871,7 +894,7 @@ mod tests {
         )
         .await;
 
-        assert!(observations.is_empty());
+        assert_eq!(observations, []);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
@@ -937,9 +960,9 @@ mod tests {
             false,
             &mut absent_observation,
         );
-        assert!(absent_observation.subject_alt_names.is_empty());
+        assert_eq!(absent_observation.subject_alt_names, Vec::<String>::new());
         assert!(!absent_observation.subject_alt_names_truncated);
-        assert!(absent_observation.errors.is_empty());
+        assert_eq!(absent_observation.errors, Vec::<String>::new());
 
         let mut malformed_params = CertificateParams::default();
         malformed_params
@@ -958,7 +981,10 @@ mod tests {
             false,
             &mut malformed_observation,
         );
-        assert!(malformed_observation.subject_alt_names.is_empty());
+        assert_eq!(
+            malformed_observation.subject_alt_names,
+            Vec::<String>::new()
+        );
         assert!(!malformed_observation.subject_alt_names_truncated);
         assert_eq!(
             malformed_observation.errors,
@@ -995,7 +1021,7 @@ mod tests {
         recorder.record_certificates(&oversized, &[]);
         let captured = take_capture(&capture);
         assert_eq!(captured.chain_length, 1);
-        assert!(captured.certificates.is_empty());
+        assert_eq!(captured.certificates, []);
         assert!(captured.der_truncated);
     }
 
@@ -1190,11 +1216,38 @@ mod tests {
             &cancellation,
         )
         .await;
-        assert!(cancelled.is_empty());
+        assert_eq!(cancelled, []);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
                 .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn direct_lookup_reports_an_untrusted_certificate_without_discovering_services() {
+        let tls = fixture(vec!["127.0.0.1".to_owned()]);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback");
+        let url = format!("https://{}/", listener.local_addr().expect("address"));
+        let target = crate::normalize_target(&url).expect("loopback URL");
+        let mut lookup = crate::Lookup::new(target, Vec::new()).expect("lookup");
+        let stop = CancellationToken::new();
+        let server = async {
+            let (stream, _) = timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .expect("client timeout")
+                .expect("client");
+            let _ = tls.acceptor.accept(stream).await;
+        };
+        let (result, ()) = tokio::join!(lookup.load(crate::LookupScope::Tls, &stop), server);
+        result.expect("TLS lookup");
+        let report = lookup.into_report(&stop);
+        assert_eq!(report.services, []);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.id == "TLS-VALIDATION-FAILED")
         );
     }
 
@@ -1237,6 +1290,6 @@ mod tests {
             Some(format!("{:x}", Sha256::digest(certificate.as_ref())))
         );
         assert_eq!(observation.subject_alt_names, ["localhost"]);
-        assert!(!observation.errors.is_empty());
+        assert_ne!(observation.errors, Vec::<String>::new());
     }
 }

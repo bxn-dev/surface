@@ -115,14 +115,42 @@ pub fn generate_findings(
     tls: &[TlsObservation],
     now: OffsetDateTime,
 ) -> Vec<Finding> {
+    interpret(
+        target,
+        dns,
+        hosts,
+        Endpoints::Discovered(services),
+        http,
+        tls,
+        now,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Endpoints<'a> {
+    Discovered(&'a [ServiceObservation]),
+    Direct,
+}
+
+pub(crate) fn interpret(
+    target: &str,
+    dns: Option<&DnsObservation>,
+    hosts: &[HostObservation],
+    endpoints: Endpoints<'_>,
+    http: &[HttpObservation],
+    tls: &[TlsObservation],
+    now: OffsetDateTime,
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     if let Some(dns) = dns {
         dns_findings(target, dns, &mut findings);
         mail_findings(target, dns, &mut findings);
     }
-    exposure_findings(target, hosts, services, &mut findings);
+    if let Endpoints::Discovered(services) = endpoints {
+        exposure_findings(target, hosts, services, &mut findings);
+    }
     http_findings(target, http, &mut findings);
-    tls_findings(target, services, tls, now, &mut findings);
+    tls_findings(target, endpoints, tls, now, &mut findings);
     let mut seen = BTreeSet::new();
     findings.retain(|finding| {
         let evidence = finding
@@ -304,21 +332,21 @@ fn mail_findings(target: &str, dns: &DnsObservation, findings: &mut Vec<Finding>
             FindingConfidence::High,
         ));
     }
-    if let Some(dmarc) = dns.mail.dmarc.first() {
-        if dmarc.policy.as_deref() == Some("none") {
-            findings.push(finding(
-                "MAIL-DMARC-MONITORING",
-                "DMARC policy is monitoring-only",
-                Severity::Low,
-                FindingCategory::Mail,
-                target,
-                "The observed DMARC p=none policy requests reporting without receiver enforcement.",
-                "_dmarc TXT",
-                &dmarc.record,
-                Some("After validating mail sources, consider an enforcement policy appropriate for the domain."),
-                FindingConfidence::High,
-            ));
-        }
+    if let Some(dmarc) = dns.mail.dmarc.first()
+        && dmarc.policy.as_deref() == Some("none")
+    {
+        findings.push(finding(
+            "MAIL-DMARC-MONITORING",
+            "DMARC policy is monitoring-only",
+            Severity::Low,
+            FindingCategory::Mail,
+            target,
+            "The observed DMARC p=none policy requests reporting without receiver enforcement.",
+            "_dmarc TXT",
+            &dmarc.record,
+            Some("After validating mail sources, consider an enforcement policy appropriate for the domain."),
+            FindingConfidence::High,
+        ));
     }
 }
 
@@ -578,17 +606,22 @@ fn http_findings(target: &str, observations: &[HttpObservation], findings: &mut 
 
 fn tls_findings(
     target: &str,
-    services: &[ServiceObservation],
+    endpoints: Endpoints<'_>,
     observations: &[TlsObservation],
     now: OffsetDateTime,
     findings: &mut Vec<Finding>,
 ) {
     for observation in observations {
-        let expected_tls = services.iter().any(|service| {
-            service.address == observation.address
-                && (service.service == ServiceKind::Https
-                    || matches!(service.address.port(), 443 | 8443))
-        });
+        let expected_tls = match endpoints {
+            Endpoints::Discovered(services) => services.iter().any(|service| {
+                service.address == observation.address
+                    && (service.service == ServiceKind::Https
+                        || matches!(service.address.port(), 443 | 8443))
+            }),
+            // A lookup does not discover services. A refused TCP connection alone
+            // is not evidence that a TLS endpoint failed validation.
+            Endpoints::Direct => observation.certificate_chain_length.is_some_and(|n| n > 0),
+        };
         if expected_tls && !observation.handshake_succeeded {
             findings.push(finding(
                 "TLS-VALIDATION-FAILED",
@@ -881,7 +914,7 @@ mod tests {
             time::OffsetDateTime::UNIX_EPOCH,
         );
         assert_eq!(findings[0].severity, Severity::Medium);
-        assert!(!findings[0].evidence.is_empty());
+        assert_ne!(findings[0].evidence, []);
     }
 
     #[test]
@@ -900,6 +933,7 @@ mod tests {
             cookies: Vec::new(),
             title: None,
             body_bytes: 0,
+            page: None,
             body_truncated: false,
             robots_txt: None,
             security_txt: None,
@@ -987,7 +1021,7 @@ mod tests {
                 .as_mut()
                 .expect("wildcard observation")
                 .status = status;
-            assert!(
+            assert_eq!(
                 generate_findings(
                     "example.com",
                     Some(&dns),
@@ -996,8 +1030,8 @@ mod tests {
                     &[],
                     &[],
                     time::OffsetDateTime::UNIX_EPOCH,
-                )
-                .is_empty()
+                ),
+                []
             );
         }
 
@@ -1065,7 +1099,7 @@ mod tests {
             DanglingCnameStatus::Indeterminate,
         ] {
             dns.dangling_cnames[0].status = status;
-            assert!(
+            assert_eq!(
                 generate_findings(
                     "example.com",
                     Some(&dns),
@@ -1074,13 +1108,13 @@ mod tests {
                     &[],
                     &[],
                     time::OffsetDateTime::UNIX_EPOCH,
-                )
-                .is_empty()
+                ),
+                []
             );
         }
         dns.dangling_cnames[0].status = DanglingCnameStatus::NxDomain;
         dns.dangling_cnames[0].canonical_target = "not-observed.example".to_owned();
-        assert!(
+        assert_eq!(
             generate_findings(
                 "example.com",
                 Some(&dns),
@@ -1089,8 +1123,8 @@ mod tests {
                 &[],
                 &[],
                 time::OffsetDateTime::UNIX_EPOCH,
-            )
-            .is_empty()
+            ),
+            []
         );
     }
 
@@ -1341,7 +1375,7 @@ mod tests {
             let mut observation = rejected_tls_observation();
             observation.public_key_algorithm = algorithm.map(str::to_owned);
             observation.public_key_bits = bits;
-            assert!(findings_for(&[observation]).is_empty());
+            assert_eq!(findings_for(&[observation]), []);
         }
 
         for oid in [
@@ -1371,7 +1405,7 @@ mod tests {
         ] {
             let mut observation = rejected_tls_observation();
             observation.signature_algorithm = Some(oid.to_owned());
-            assert!(findings_for(&[observation]).is_empty());
+            assert_eq!(findings_for(&[observation]), []);
         }
 
         for protocol in ["TLSv1_0", "TLSv1_1"] {
@@ -1393,7 +1427,7 @@ mod tests {
         for protocol in ["TLSv1_0 ", "tlsv1_0", "TLSv1.0", "TLSv1_2", "TLSv1_3", ""] {
             let mut observation = rejected_tls_observation();
             observation.protocol_version = Some(protocol.to_owned());
-            assert!(findings_for(&[observation]).is_empty());
+            assert_eq!(findings_for(&[observation]), []);
         }
     }
 
@@ -1585,7 +1619,7 @@ mod tests {
             let dnssec = non_bogus_dns.dnssec.as_mut().expect("DNSSEC observation");
             dnssec.status = status;
             dnssec.checked_rrsets[0].status = status;
-            assert!(
+            assert_eq!(
                 generate_findings(
                     "example.com",
                     Some(&non_bogus_dns),
@@ -1594,8 +1628,8 @@ mod tests {
                     &[],
                     &[],
                     time::OffsetDateTime::UNIX_EPOCH,
-                )
-                .is_empty()
+                ),
+                []
             );
         }
     }
