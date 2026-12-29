@@ -242,16 +242,7 @@ pub async fn analyze_tls(
     handshake_timeout: Duration,
     cancellation: &CancellationToken,
 ) -> Vec<TlsObservation> {
-    let root_store = Arc::new(
-        webpki_roots::TLS_SERVER_ROOTS
-            .iter()
-            .cloned()
-            .collect::<RootCertStore>(),
-    );
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let Ok(verifier) =
-        WebPkiServerVerifier::builder_with_provider(root_store, provider.clone()).build()
-    else {
+    let Some((provider, verifier)) = trusted_verifier() else {
         return Vec::new();
     };
     analyze_tls_with_verifier(
@@ -262,6 +253,38 @@ pub async fn analyze_tls(
         cancellation,
         provider,
         verifier,
+    )
+    .await
+}
+
+fn trusted_verifier() -> Option<(Arc<CryptoProvider>, Arc<WebPkiServerVerifier>)> {
+    let root_store = Arc::new(
+        webpki_roots::TLS_SERVER_ROOTS
+            .iter()
+            .cloned()
+            .collect::<RootCertStore>(),
+    );
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = WebPkiServerVerifier::builder_with_provider(root_store, provider.clone())
+        .build()
+        .ok()?;
+    Some((provider, verifier))
+}
+
+pub(crate) async fn inspect_endpoint(
+    address: SocketAddr,
+    server_name: String,
+    handshake_timeout: Duration,
+    cancellation: &CancellationToken,
+) -> Option<TlsObservation> {
+    let (provider, verifier) = trusted_verifier()?;
+    inspect(
+        provider,
+        verifier,
+        address,
+        server_name,
+        handshake_timeout,
+        cancellation.clone(),
     )
     .await
 }
@@ -1198,6 +1221,33 @@ mod tests {
             timeout(Duration::from_millis(100), listener.accept())
                 .await
                 .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn direct_lookup_reports_an_untrusted_certificate_without_discovering_services() {
+        let tls = fixture(vec!["127.0.0.1".to_owned()]);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback");
+        let url = format!("https://{}/", listener.local_addr().expect("address"));
+        let target = crate::normalize_target(&url).expect("loopback URL");
+        let mut lookup = crate::Lookup::new(target, Vec::new()).expect("lookup");
+        let stop = CancellationToken::new();
+        let server = async {
+            let (stream, _) = timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .expect("client timeout")
+                .expect("client");
+            let _ = tls.acceptor.accept(stream).await;
+        };
+        let (result, ()) = tokio::join!(lookup.load(crate::LookupScope::Tls, &stop), server);
+        result.expect("TLS lookup");
+        let report = lookup.into_report(&stop);
+        assert_eq!(report.services, []);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.id == "TLS-VALIDATION-FAILED")
         );
     }
 

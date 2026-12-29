@@ -115,14 +115,42 @@ pub fn generate_findings(
     tls: &[TlsObservation],
     now: OffsetDateTime,
 ) -> Vec<Finding> {
+    interpret(
+        target,
+        dns,
+        hosts,
+        Endpoints::Discovered(services),
+        http,
+        tls,
+        now,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Endpoints<'a> {
+    Discovered(&'a [ServiceObservation]),
+    Direct,
+}
+
+pub(crate) fn interpret(
+    target: &str,
+    dns: Option<&DnsObservation>,
+    hosts: &[HostObservation],
+    endpoints: Endpoints<'_>,
+    http: &[HttpObservation],
+    tls: &[TlsObservation],
+    now: OffsetDateTime,
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     if let Some(dns) = dns {
         dns_findings(target, dns, &mut findings);
         mail_findings(target, dns, &mut findings);
     }
-    exposure_findings(target, hosts, services, &mut findings);
+    if let Endpoints::Discovered(services) = endpoints {
+        exposure_findings(target, hosts, services, &mut findings);
+    }
     http_findings(target, http, &mut findings);
-    tls_findings(target, services, tls, now, &mut findings);
+    tls_findings(target, endpoints, tls, now, &mut findings);
     let mut seen = BTreeSet::new();
     findings.retain(|finding| {
         let evidence = finding
@@ -578,17 +606,22 @@ fn http_findings(target: &str, observations: &[HttpObservation], findings: &mut 
 
 fn tls_findings(
     target: &str,
-    services: &[ServiceObservation],
+    endpoints: Endpoints<'_>,
     observations: &[TlsObservation],
     now: OffsetDateTime,
     findings: &mut Vec<Finding>,
 ) {
     for observation in observations {
-        let expected_tls = services.iter().any(|service| {
-            service.address == observation.address
-                && (service.service == ServiceKind::Https
-                    || matches!(service.address.port(), 443 | 8443))
-        });
+        let expected_tls = match endpoints {
+            Endpoints::Discovered(services) => services.iter().any(|service| {
+                service.address == observation.address
+                    && (service.service == ServiceKind::Https
+                        || matches!(service.address.port(), 443 | 8443))
+            }),
+            // A lookup does not discover services. A refused TCP connection alone
+            // is not evidence that a TLS endpoint failed validation.
+            Endpoints::Direct => observation.certificate_chain_length.is_some_and(|n| n > 0),
+        };
         if expected_tls && !observation.handshake_succeeded {
             findings.push(finding(
                 "TLS-VALIDATION-FAILED",
@@ -900,6 +933,7 @@ mod tests {
             cookies: Vec::new(),
             title: None,
             body_bytes: 0,
+            page: None,
             body_truncated: false,
             robots_txt: None,
             security_txt: None,

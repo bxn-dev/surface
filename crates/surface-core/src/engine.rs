@@ -121,7 +121,9 @@ pub fn finalize_report(
     deadline: Instant,
     progress: impl Fn(ScanProgress),
 ) {
-    lifecycle::finalize(report, cancellation, deadline, &progress);
+    lifecycle::finalize(report, cancellation, deadline, &progress, |report| {
+        crate::findings::Endpoints::Discovered(&report.services)
+    });
 }
 
 #[expect(

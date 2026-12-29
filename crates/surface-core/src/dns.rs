@@ -580,10 +580,15 @@ pub async fn analyze_dns(
     Ok(observation)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "linear bounded DNS collection keeps one authoritative baseline flow"
-)]
+const ADDRESS_TYPES: &[RecordType] = &[RecordType::A, RecordType::AAAA];
+const DETAIL_TYPES: &[RecordType] = &[
+    RecordType::CNAME,
+    RecordType::NS,
+    RecordType::MX,
+    RecordType::TXT,
+    RecordType::CAA,
+];
+
 pub(crate) async fn analyze_dns_baseline_for_scan(
     target: &NormalizedTarget,
     query_timeout: Duration,
@@ -601,107 +606,162 @@ pub(crate) async fn analyze_dns_baseline_for_scan(
         .hostname
         .as_deref()
         .ok_or_else(|| "target has no hostname".to_owned())?;
-    let resolver = TokioResolver::builder_tokio()
-        .map_err(|error| format!("could not initialize system DNS resolver: {error}"))?
-        .build()
-        .map_err(|error| format!("could not build system DNS resolver: {error}"))?;
-
-    let mut records = Vec::new();
-    let mut resolved_hosts = BTreeSet::new();
-    let mut cname_chain = BTreeSet::new();
-    let mut errors = Vec::new();
-    let query_types = [
-        RecordType::A,
-        RecordType::AAAA,
-        RecordType::CNAME,
-        RecordType::NS,
-        RecordType::MX,
-        RecordType::TXT,
-        RecordType::CAA,
-    ];
-    for record_type in query_types {
-        if (ipv4_only && record_type == RecordType::AAAA)
-            || (ipv6_only && record_type == RecordType::A)
-        {
-            continue;
-        }
-        lookup(
-            &resolver,
-            hostname,
-            record_type,
-            query_timeout,
-            &mut records,
-            &mut resolved_hosts,
-            &mut cname_chain,
-            &mut errors,
-        )
+    let resolver = system_resolver()?;
+    let mut observation = DnsObservation::empty(hostname);
+    let types = ADDRESS_TYPES
+        .iter()
+        .chain(DETAIL_TYPES)
+        .copied()
+        .filter(|ty| !(ipv4_only && *ty == RecordType::AAAA || ipv6_only && *ty == RecordType::A));
+    observation
+        .collect_records(&resolver, types, query_timeout)
         .await;
-    }
-
-    if records.len() > MAX_DNS_RECORDS {
-        records.truncate(MAX_DNS_RECORDS);
-        errors.push(ScanError::new(
-            ScanStage::Dns,
-            Some(hostname.to_owned()),
-            ScanErrorKind::Other,
-            format!("DNS records truncated at {MAX_DNS_RECORDS}"),
-            true,
-        ));
-    }
-
-    let mut dmarc_records = Vec::new();
-    let mut mta_sts = Vec::new();
-    let mut tls_rpt = Vec::new();
-    lookup_txt_values(
-        &resolver,
-        &format!("_dmarc.{hostname}"),
-        query_timeout,
-        &mut dmarc_records,
-    )
-    .await;
-    lookup_txt_values(
-        &resolver,
-        &format!("_mta-sts.{hostname}"),
-        query_timeout,
-        &mut mta_sts,
-    )
-    .await;
-    lookup_txt_values(
-        &resolver,
-        &format!("_smtp._tls.{hostname}"),
-        query_timeout,
-        &mut tls_rpt,
-    )
-    .await;
-
+    observation.collect_mail(&resolver, query_timeout).await;
     let authority = authoritative_evidence(&resolver, hostname, query_timeout).await;
-
-    records.sort_by_key(record_sort_key);
-    records.dedup();
-    let resolved_hosts = resolved_hosts
-        .into_iter()
-        .take(MAX_RESOLVED_HOSTS)
-        .collect();
-    let cname_chain = ordered_cname_chain(hostname, cname_chain);
-    let mut mail = interpret_mail(&records, &dmarc_records, mta_sts, tls_rpt);
-    if fetch_mta_sts_policy && !mail.mta_sts.is_empty() {
-        mail.mta_sts_policy_available = check_mta_sts_policy(hostname, query_timeout).await;
+    if fetch_mta_sts_policy && !observation.mail.mta_sts.is_empty() {
+        observation.mail.mta_sts_policy_available =
+            check_mta_sts_policy(hostname, query_timeout).await;
     }
     Ok(DnsBaseline {
-        observation: DnsObservation {
+        observation,
+        authority,
+    })
+}
+
+fn system_resolver() -> Result<TokioResolver, String> {
+    TokioResolver::builder_tokio()
+        .map_err(|error| format!("could not initialize system DNS resolver: {error}"))?
+        .build()
+        .map_err(|error| format!("could not build system DNS resolver: {error}"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DnsGroup {
+    Addresses,
+    Records,
+    Mail,
+}
+
+pub(crate) async fn collect_group(
+    target: &NormalizedTarget,
+    observation: &mut Option<DnsObservation>,
+    group: DnsGroup,
+    query_timeout: Duration,
+) -> Result<(), String> {
+    if let Some(ip) = target.explicit_ip {
+        *observation = Some(explicit_ip_observation(target, ip));
+        return Ok(());
+    }
+    let resolver = system_resolver()?;
+    let dns = observation.get_or_insert_with(|| DnsObservation::empty(&target.identity()));
+    let types = match group {
+        DnsGroup::Addresses => ADDRESS_TYPES,
+        DnsGroup::Records => DETAIL_TYPES,
+        DnsGroup::Mail => {
+            dns.collect_mail(&resolver, query_timeout).await;
+            return Ok(());
+        }
+    };
+    dns.collect_records(&resolver, types.iter().copied(), query_timeout)
+        .await;
+    Ok(())
+}
+
+impl DnsObservation {
+    fn empty(hostname: &str) -> Self {
+        Self {
             queried_name: hostname.to_owned(),
-            records,
-            cname_chain,
+            records: Vec::new(),
+            cname_chain: Vec::new(),
             dangling_cnames: Vec::new(),
-            resolved_hosts,
-            mail,
+            resolved_hosts: Vec::new(),
+            mail: interpret_mail(&[], &[], Vec::new(), Vec::new()),
             dnssec: None,
             authoritative_axfr: None,
             wildcard_dns: None,
-            errors,
-        },
-        authority,
-    })
+            errors: Vec::new(),
+        }
+    }
+
+    async fn collect_records(
+        &mut self,
+        resolver: &TokioResolver,
+        types: impl Iterator<Item = RecordType>,
+        query_timeout: Duration,
+    ) {
+        let mut hosts = self.resolved_hosts.iter().cloned().collect::<BTreeSet<_>>();
+        let mut chain = self.cname_chain.iter().cloned().collect::<BTreeSet<_>>();
+        let mut truncated = false;
+        for record_type in types {
+            lookup(
+                resolver,
+                &self.queried_name,
+                record_type,
+                query_timeout,
+                &mut self.records,
+                &mut hosts,
+                &mut chain,
+                &mut self.errors,
+            )
+            .await;
+            if self.records.len() > MAX_DNS_RECORDS {
+                self.records.truncate(MAX_DNS_RECORDS);
+                if !truncated {
+                    self.errors.push(ScanError::new(
+                        ScanStage::Dns,
+                        Some(self.queried_name.clone()),
+                        ScanErrorKind::Other,
+                        format!("DNS records truncated at {MAX_DNS_RECORDS}"),
+                        true,
+                    ));
+                    truncated = true;
+                }
+            }
+            // A later query can be cancelled. Keep derived evidence in sync with its records.
+            if ADDRESS_TYPES.contains(&record_type) {
+                self.resolved_hosts = hosts.iter().take(MAX_RESOLVED_HOSTS).cloned().collect();
+            }
+            if !chain.is_empty() {
+                self.cname_chain = ordered_cname_chain(&self.queried_name, &chain);
+            }
+            if matches!(record_type, RecordType::MX | RecordType::TXT) {
+                self.mail = interpret_mail(&self.records, &[], Vec::new(), Vec::new());
+            }
+        }
+        self.records.sort_by_key(record_sort_key);
+        self.records.dedup();
+        self.mail = interpret_mail(&self.records, &[], Vec::new(), Vec::new());
+    }
+
+    async fn collect_mail(&mut self, resolver: &TokioResolver, query_timeout: Duration) {
+        let mut dmarc = Vec::new();
+        if let Err(error) = lookup_txt_values(
+            resolver,
+            &format!("_dmarc.{}", self.queried_name),
+            query_timeout,
+            &mut dmarc,
+        )
+        .await
+        {
+            self.errors.push(error);
+        }
+        self.mail = interpret_mail(&self.records, &dmarc, Vec::new(), Vec::new());
+        for (prefix, values) in [
+            ("_mta-sts", &mut self.mail.mta_sts),
+            ("_smtp._tls", &mut self.mail.tls_rpt),
+        ] {
+            if let Err(error) = lookup_txt_values(
+                resolver,
+                &format!("{prefix}.{}", self.queried_name),
+                query_timeout,
+                values,
+            )
+            .await
+            {
+                self.errors.push(error);
+            }
+        }
+    }
 }
 
 async fn authoritative_evidence(
@@ -2059,14 +2119,14 @@ async fn lookup(
             for record in result.answers() {
                 let owner = trim_name(record.name.to_string());
                 match &record.data {
-                    RData::A(value) => {
+                    RData::A(value) if record_type == RecordType::A => {
                         resolved_hosts.insert(ResolvedHost {
                             hostname: Some(owner),
                             ip: IpAddr::V4(value.0),
                             source: AddressSource::ARecord,
                         });
                     }
-                    RData::AAAA(value) => {
+                    RData::AAAA(value) if record_type == RecordType::AAAA => {
                         resolved_hosts.insert(ResolvedHost {
                             hostname: Some(owner),
                             ip: IpAddr::V6(value.0),
@@ -2108,14 +2168,14 @@ async fn lookup(
 ///
 /// # Errors
 ///
-/// Returns an error when the system resolver cannot be initialized.
+/// Returns an error when the system resolver cannot be initialized or the query fails.
+/// An absent record is returned as an empty list.
 pub async fn lookup_txt(name: &str, query_timeout: Duration) -> Result<Vec<String>, String> {
-    let resolver = TokioResolver::builder_tokio()
-        .map_err(|error| format!("could not initialize system DNS resolver: {error}"))?
-        .build()
-        .map_err(|error| format!("could not build system DNS resolver: {error}"))?;
+    let resolver = system_resolver()?;
     let mut values = Vec::new();
-    lookup_txt_values(&resolver, name, query_timeout, &mut values).await;
+    lookup_txt_values(&resolver, name, query_timeout, &mut values)
+        .await
+        .map_err(|error| error.message)?;
     Ok(values)
 }
 
@@ -2124,20 +2184,41 @@ async fn lookup_txt_values(
     name: &str,
     query_timeout: Duration,
     values: &mut Vec<String>,
-) {
-    if let Ok(Ok(result)) = timeout(query_timeout, resolver.lookup(name, RecordType::TXT)).await {
-        values.extend(
-            result
-                .answers()
-                .iter()
-                .filter_map(|record| match &record.data {
-                    RData::TXT(txt) => Some(txt_value(txt.txt_data.iter().map(AsRef::as_ref))),
-                    _ => None,
-                }),
-        );
-        values.sort();
-        values.truncate(MAX_SPECIAL_TXT_RECORDS);
-    }
+) -> Result<(), ScanError> {
+    let result = match timeout(query_timeout, resolver.lookup(name, RecordType::TXT)).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) if error.is_no_records_found() || error.is_nx_domain() => return Ok(()),
+        Ok(Err(error)) => {
+            return Err(ScanError::new(
+                ScanStage::Dns,
+                Some(name.to_owned()),
+                ScanErrorKind::Dns,
+                format!("TXT lookup for {name} failed: {error}"),
+                true,
+            ));
+        }
+        Err(_) => {
+            return Err(ScanError::new(
+                ScanStage::Dns,
+                Some(name.to_owned()),
+                ScanErrorKind::Timeout,
+                format!("TXT lookup for {name} timed out"),
+                true,
+            ));
+        }
+    };
+    values.extend(
+        result
+            .answers()
+            .iter()
+            .filter_map(|record| match &record.data {
+                RData::TXT(txt) => Some(txt_value(txt.txt_data.iter().map(AsRef::as_ref))),
+                _ => None,
+            }),
+    );
+    values.sort();
+    values.truncate(MAX_SPECIAL_TXT_RECORDS);
+    Ok(())
 }
 
 fn convert_record(data: &RData) -> Option<DnsRecord> {
@@ -2186,7 +2267,7 @@ fn record_sort_key(record: &DnsRecord) -> String {
     format!("{record:?}")
 }
 
-fn ordered_cname_chain(hostname: &str, mut edges: BTreeSet<CnameHop>) -> Vec<CnameHop> {
+fn ordered_cname_chain(hostname: &str, edges: &BTreeSet<CnameHop>) -> Vec<CnameHop> {
     let mut chain = Vec::new();
     let mut visited = BTreeSet::new();
     let mut current = hostname.to_owned();
@@ -2198,7 +2279,6 @@ fn ordered_cname_chain(hostname: &str, mut edges: BTreeSet<CnameHop>) -> Vec<Cna
         else {
             break;
         };
-        edges.remove(&hop);
         current.clone_from(&hop.to);
         chain.push(hop);
     }
@@ -2413,6 +2493,7 @@ mod tests {
     #[derive(Clone, Copy)]
     enum MockWildcardReply {
         Identical,
+        TxtThenStop,
         NxDomain,
         NoData,
         Rotating,
@@ -2459,6 +2540,16 @@ mod tests {
                 response.metadata.recursion_available = true;
                 response.add_query(query.clone());
                 match reply {
+                    MockWildcardReply::TxtThenStop => {
+                        if query.query_type != RecordType::TXT {
+                            return;
+                        }
+                        response.add_answer(Record::from_rdata(
+                            query.name,
+                            60,
+                            RData::TXT(TXT::try_from("v=spf1 -all".to_owned()).expect("SPF TXT")),
+                        ));
+                    }
                     MockWildcardReply::Identical => match query.query_type {
                         RecordType::A => {
                             response.add_answer(Record::from_rdata(
@@ -2539,6 +2630,37 @@ mod tests {
         builder.options_mut().timeout = Duration::from_secs(1);
         let resolver = builder.build().unwrap_or_else(|error| panic!("{error}"));
         (resolver, seen, task)
+    }
+
+    #[tokio::test]
+    async fn mail_distinguishes_an_absent_txt_record_from_a_timeout() {
+        let (resolver, _, server) = mock_wildcard_dns(MockWildcardReply::NoData).await;
+        let mut dns = DnsObservation::empty("example.test");
+        dns.collect_mail(&resolver, Duration::from_secs(1)).await;
+        server.abort();
+        assert_eq!(dns.errors, []);
+
+        let (resolver, _, server) = mock_wildcard_dns(MockWildcardReply::Hold).await;
+        dns.collect_mail(&resolver, Duration::from_millis(25)).await;
+        server.abort();
+        assert_eq!(dns.errors.len(), 3);
+        assert_eq!(dns.errors[0].kind, crate::ScanErrorKind::Timeout);
+        assert!(dns.errors[0].message.contains("_dmarc.example.test"));
+    }
+
+    #[tokio::test]
+    async fn interrupted_dns_group_keeps_mail_evidence_from_completed_queries() {
+        let (resolver, _, server) = mock_wildcard_dns(MockWildcardReply::TxtThenStop).await;
+        let mut dns = DnsObservation::empty("example.test");
+        let queries = [RecordType::TXT, RecordType::CAA];
+        tokio::select! {
+            biased;
+            result = server => result.expect("local resolver received the second query"),
+            () = dns.collect_records(&resolver, queries.into_iter(), Duration::from_secs(2)) => {
+                panic!("expected to stop during CAA collection");
+            }
+        }
+        assert_eq!(dns.mail.spf.records, ["v=spf1 -all"]);
     }
 
     async fn run_wildcard_fixture(
@@ -3145,7 +3267,7 @@ mod tests {
     #[tokio::test]
     async fn stops_at_byte_record_and_message_bounds() {
         let zone = Name::from_ascii("example.test.").unwrap_or_else(|error| panic!("{error}"));
-        let large_txt = TXT::new(vec!["x".repeat(255); 240]);
+        let large_txt = TXT::try_new((0..240).map(|_| vec![b'x'; 255])).expect("large TXT");
         let mut byte_replies = vec![MockReply::Message(axfr_message(
             ResponseCode::NoError,
             vec![soa_record(&zone, 7)],
@@ -3580,7 +3702,7 @@ mod tests {
                 to: "alias.example".to_owned(),
             },
         ]);
-        let chain = ordered_cname_chain("example.com", edges);
+        let chain = ordered_cname_chain("example.com", &edges);
         assert_eq!(chain.len(), 3);
         assert_eq!(chain[0].to, "alias.example");
         assert_eq!(chain[1].to, "origin.example");
@@ -3592,7 +3714,7 @@ mod tests {
                 to: format!("name-{}.example", index + 1),
             })
             .collect();
-        let bounded = ordered_cname_chain("name-0.example", long_chain);
+        let bounded = ordered_cname_chain("name-0.example", &long_chain);
         assert_eq!(bounded.len(), MAX_CNAME_CHAIN_HOPS);
         assert_eq!(
             bounded.last().map(|hop| hop.to.as_str()),

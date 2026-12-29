@@ -21,14 +21,18 @@ use crate::{
     DnsObservation, ScanReport, ScanStatus, SkippedCheck, analyze_dns, lookup_txt, normalize_target,
 };
 
+mod domain;
 mod http;
+
+pub use domain::DomainRegistration;
+pub(crate) use domain::lookup_registration;
 
 use self::http::{
     FetchError, PinnedClients, get_bounded, get_bounded_with_bearer, is_public_destination,
 };
 
 const MAX_SUBDOMAINS: usize = 32;
-const MAX_SELECTORS: usize = 32;
+pub(crate) const MAX_SELECTORS: usize = 32;
 const MAX_BUNDLE_ENTRIES: usize = 100_000;
 const MAX_RELATED_DOMAINS: usize = 300;
 const MAX_REVERSE_NS_RESPONSE_BYTES: usize = 1_048_576;
@@ -156,6 +160,9 @@ pub struct IntelligenceObservation {
     pub related_domains: Option<RelatedDomainsObservation>,
     #[serde(default)]
     pub certificate_transparency: Option<CertificateTransparencyObservation>,
+    /// Registry metadata without personal contacts or raw responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain_registration: Option<DomainRegistration>,
     /// Administrative IP-allocation evidence from authoritative RDAP registries.
     #[serde(default)]
     pub network_registrations: Vec<NetworkRegistrationObservation>,
@@ -2191,7 +2198,7 @@ fn parse_prefix(value: &str) -> Result<Prefix, String> {
         length,
     })
 }
-fn validate_selector(value: &str) -> Result<(), String> {
+pub(crate) fn validate_selector(value: &str) -> Result<(), String> {
     if value.is_empty()
         || value.len() > 63
         || !value

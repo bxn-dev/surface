@@ -7,6 +7,7 @@ mod findings;
 mod http;
 mod intelligence;
 mod lifecycle;
+mod lookup;
 mod ports;
 mod scanner;
 mod service;
@@ -41,16 +42,20 @@ pub use findings::{
     Evidence, Finding, FindingCategory, FindingConfidence, Severity, generate_findings,
 };
 #[doc(inline)]
-pub use http::{CookieObservation, HstsState, HttpObservation, RedirectObservation, analyze_http};
+pub use http::{
+    CookieObservation, HstsState, HttpObservation, PageMetadata, RedirectObservation, analyze_http,
+};
 #[doc(inline)]
 pub use intelligence::{
     BgpRouteObservation, CertificateTransparencyCandidate, CertificateTransparencyDnsStatus,
-    CertificateTransparencyObservation, CveCandidate, DkimObservation, IntelligenceBundle,
-    IntelligenceObservation, NetworkEntry, NetworkMetadata, NetworkRegistrationObservation,
-    RelatedDomainCandidate, RelatedDomainsObservation, SubdomainObservation, VulnerabilityEntry,
-    analyze_bgp_routes, analyze_certificate_transparency, analyze_intelligence,
-    analyze_network_registrations, analyze_related_domains, parse_bundle,
+    CertificateTransparencyObservation, CveCandidate, DkimObservation, DomainRegistration,
+    IntelligenceBundle, IntelligenceObservation, NetworkEntry, NetworkMetadata,
+    NetworkRegistrationObservation, RelatedDomainCandidate, RelatedDomainsObservation,
+    SubdomainObservation, VulnerabilityEntry, analyze_bgp_routes, analyze_certificate_transparency,
+    analyze_intelligence, analyze_network_registrations, analyze_related_domains, parse_bundle,
 };
+#[doc(inline)]
+pub use lookup::{Lookup, LookupScope};
 #[doc(inline)]
 pub use ports::{PortSelection, PortSpecError, parse_ports, parse_udp_ports};
 #[doc(inline)]

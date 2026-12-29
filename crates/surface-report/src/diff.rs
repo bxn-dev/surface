@@ -768,6 +768,7 @@ mod tests {
             cookies: Vec::new(),
             title: None,
             body_bytes: 0,
+            page: None,
             body_truncated: false,
             robots_txt: None,
             security_txt: None,
