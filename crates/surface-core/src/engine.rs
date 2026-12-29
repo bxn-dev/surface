@@ -1169,7 +1169,7 @@ mod tests {
             |_| {},
         )
         .await;
-        assert!(report.hosts.is_empty());
+        assert_eq!(report.hosts, []);
         assert_eq!(report.skipped_checks.len(), 8);
         assert_eq!(
             report
@@ -1214,8 +1214,8 @@ mod tests {
                 .map(|posture| &posture.outcome),
             Some(crate::SshPostureOutcome::Complete { .. })
         ));
-        assert!(report.http.is_empty());
-        assert!(report.tls.is_empty());
+        assert_eq!(report.http, []);
+        assert_eq!(report.tls, []);
     }
 
     #[tokio::test]
@@ -1246,7 +1246,7 @@ mod tests {
         )
         .await;
         port_fixture.await.unwrap_or_else(|error| panic!("{error}"));
-        assert!(report.services.is_empty());
+        assert_eq!(report.services, []);
 
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -1262,7 +1262,7 @@ mod tests {
             |_| {},
         )
         .await;
-        assert!(report.services.is_empty());
+        assert_eq!(report.services, []);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
@@ -1417,7 +1417,7 @@ mod tests {
                 .as_slice()
             )
         );
-        assert!(report.findings.is_empty());
+        assert_eq!(report.findings, []);
         assert!(report.exposure_score.is_some());
         assert!(report.completed_at.is_some());
         assert!(
@@ -1979,15 +1979,15 @@ mod tests {
             vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]
         );
         let dns = report.dns.as_ref().expect("DNS observation");
-        assert!(dns.records.is_empty());
+        assert_eq!(dns.records, []);
         assert_eq!(dns.cname_chain.len(), 1);
         assert_eq!(dns.dangling_cnames.len(), 1);
         assert_eq!(dns.resolved_hosts.len(), 1);
         assert!(report.intelligence.is_none());
-        assert!(report.hosts.is_empty());
-        assert!(report.services.is_empty());
-        assert!(report.http.is_empty());
-        assert!(report.tls.is_empty());
+        assert_eq!(report.hosts, []);
+        assert_eq!(report.services, []);
+        assert_eq!(report.http, []);
+        assert_eq!(report.tls, []);
     }
 
     #[tokio::test]
@@ -2009,7 +2009,7 @@ mod tests {
         )
         .await;
         assert_eq!(report.status, ScanStatus::Failed);
-        assert!(report.hosts.is_empty());
+        assert_eq!(report.hosts, []);
         assert_eq!(report.errors[0].stage, ScanStage::Preflight);
         assert_eq!(report.errors[0].kind, crate::ScanErrorKind::Configuration);
     }

@@ -3359,8 +3359,8 @@ mod tests {
             assert_eq!(check.state, WildcardDnsCheckState::Completed);
             assert_eq!(check.observation.status, WildcardDnsStatus::Indeterminate);
             assert_eq!(check.observation.probes_attempted, 2);
-            assert!(check.observation.answer_types.is_empty());
-            assert!(check.observation.answer_fingerprints.is_empty());
+            assert_eq!(check.observation.answer_types, []);
+            assert_eq!(check.observation.answer_fingerprints, Vec::<String>::new());
             assert_eq!(seen.len(), 4);
             assert_eq!(seen.into_iter().collect::<BTreeSet<_>>().len(), 2);
         }
@@ -3490,7 +3490,7 @@ mod tests {
             assert_eq!(check.state, WildcardDnsCheckState::Completed);
             assert_eq!(check.observation.status, WildcardDnsStatus::Indeterminate);
             assert_eq!(check.observation.probes_attempted, 2);
-            assert!(!check.observation.errors.is_empty());
+            assert_ne!(check.observation.errors, Vec::<String>::new());
         }
     }
 
@@ -3947,7 +3947,7 @@ mod tests {
         assert!(decoded.dnssec.is_none());
         assert!(decoded.authoritative_axfr.is_none());
         assert!(decoded.wildcard_dns.is_none());
-        assert!(decoded.dangling_cnames.is_empty());
+        assert_eq!(decoded.dangling_cnames, []);
     }
 
     #[test]
@@ -3958,6 +3958,6 @@ mod tests {
         ];
         let mail = interpret_mail(&records, &[], Vec::new(), Vec::new());
         assert_eq!(mail.spf.records.len(), 2);
-        assert!(mail.dmarc.is_empty());
+        assert_eq!(mail.dmarc, []);
     }
 }

@@ -2799,7 +2799,7 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         assert!(no_route.complete);
         assert!(no_route.prefix.is_none());
-        assert!(no_route.origin_asns.is_empty());
+        assert_eq!(no_route.origin_asns, Vec::<u32>::new());
 
         let single = parse_bgp_response(
             &network_info("8.8.8.7/24", serde_json::json!(["15169", "15169"])),
@@ -2897,13 +2897,13 @@ mod tests {
             parse_bgp_response(&network_info("8.8.8.0/24", serde_json::json!([])), address)
                 .unwrap_or_else(|error| panic!("{error}"));
         assert!(!no_origins.complete);
-        assert!(no_origins.origin_asns.is_empty());
+        assert_eq!(no_origins.origin_asns, Vec::<u32>::new());
         let no_prefix =
             parse_bgp_response(&network_info("", serde_json::json!(["15169"])), address)
                 .unwrap_or_else(|error| panic!("{error}"));
         assert!(!no_prefix.complete);
         assert!(no_prefix.prefix.is_none());
-        assert!(no_prefix.origin_asns.is_empty());
+        assert_eq!(no_prefix.origin_asns, Vec::<u32>::new());
     }
 
     #[test]
@@ -3222,7 +3222,7 @@ mod tests {
                 .iter()
                 .any(|value| value.contains("observer-dependent"))
         );
-        assert!(report.skipped_checks.is_empty());
+        assert_eq!(report.skipped_checks, []);
     }
 
     #[tokio::test]
@@ -3468,7 +3468,7 @@ mod tests {
         .await;
         assert_eq!(cancelled.status, ScanStatus::Interrupted);
         assert_eq!(cancelled.skipped_checks[0].reason, "scan interrupted");
-        assert!(requests.finish().await.is_empty());
+        assert_eq!(requests.finish().await, Vec::<String>::new());
     }
 
     #[test]
@@ -3827,7 +3827,7 @@ mod tests {
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(cancelled.status, ScanStatus::Interrupted);
         assert_eq!(cancelled.skipped_checks[0].reason, "scan interrupted");
-        assert!(requests.finish().await.is_empty());
+        assert_eq!(requests.finish().await, Vec::<String>::new());
     }
 
     #[test]
@@ -3877,8 +3877,8 @@ mod tests {
             }"#,
         )
         .unwrap_or_else(|error| panic!("{error}"));
-        assert!(observation.network_registrations.is_empty());
-        assert!(observation.bgp_routes.is_empty());
+        assert_eq!(observation.network_registrations, []);
+        assert_eq!(observation.bgp_routes, []);
     }
 
     #[test]
@@ -4343,7 +4343,7 @@ mod tests {
         .expect("cancellation must return retained intelligence evidence");
 
         assert!(!observation.complete);
-        assert!(observation.subdomains.is_empty());
+        assert_eq!(observation.subdomains, []);
         assert_eq!(
             observation.errors,
             ["intelligence collection was cancelled"]

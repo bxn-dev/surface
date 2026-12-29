@@ -190,7 +190,7 @@ mod tests {
 
         let score = calculate_exposure(&report);
         assert_eq!(score.value, 100);
-        assert!(score.deductions.is_empty());
+        assert_eq!(score.deductions, []);
     }
 
     #[test]

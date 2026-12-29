@@ -846,7 +846,7 @@ mod tests {
         assert_eq!(observation.public_key_bits, Some(256));
         assert_eq!(observation.subject_alt_names, ["localhost"]);
         assert!(!observation.subject_alt_names_truncated);
-        assert!(observation.errors.is_empty());
+        assert_eq!(observation.errors, Vec::<String>::new());
     }
 
     #[tokio::test]
@@ -871,7 +871,7 @@ mod tests {
         )
         .await;
 
-        assert!(observations.is_empty());
+        assert_eq!(observations, []);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
@@ -937,9 +937,9 @@ mod tests {
             false,
             &mut absent_observation,
         );
-        assert!(absent_observation.subject_alt_names.is_empty());
+        assert_eq!(absent_observation.subject_alt_names, Vec::<String>::new());
         assert!(!absent_observation.subject_alt_names_truncated);
-        assert!(absent_observation.errors.is_empty());
+        assert_eq!(absent_observation.errors, Vec::<String>::new());
 
         let mut malformed_params = CertificateParams::default();
         malformed_params
@@ -958,7 +958,10 @@ mod tests {
             false,
             &mut malformed_observation,
         );
-        assert!(malformed_observation.subject_alt_names.is_empty());
+        assert_eq!(
+            malformed_observation.subject_alt_names,
+            Vec::<String>::new()
+        );
         assert!(!malformed_observation.subject_alt_names_truncated);
         assert_eq!(
             malformed_observation.errors,
@@ -995,7 +998,7 @@ mod tests {
         recorder.record_certificates(&oversized, &[]);
         let captured = take_capture(&capture);
         assert_eq!(captured.chain_length, 1);
-        assert!(captured.certificates.is_empty());
+        assert_eq!(captured.certificates, []);
         assert!(captured.der_truncated);
     }
 
@@ -1190,7 +1193,7 @@ mod tests {
             &cancellation,
         )
         .await;
-        assert!(cancelled.is_empty());
+        assert_eq!(cancelled, []);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
@@ -1237,6 +1240,6 @@ mod tests {
             Some(format!("{:x}", Sha256::digest(certificate.as_ref())))
         );
         assert_eq!(observation.subject_alt_names, ["localhost"]);
-        assert!(!observation.errors.is_empty());
+        assert_ne!(observation.errors, Vec::<String>::new());
     }
 }

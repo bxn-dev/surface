@@ -861,8 +861,8 @@ mod tests {
 
         let diff = diff_reports(&old, &new).unwrap_or_else(|error| panic!("{error}"));
 
-        assert!(diff.service_changes.is_empty());
-        assert!(diff.dns_changes.is_empty());
+        assert_eq!(diff.service_changes, []);
+        assert_eq!(diff.dns_changes, []);
     }
 
     #[test]
@@ -937,7 +937,7 @@ mod tests {
 
         let diff = diff_reports(&old, &new).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(diff.finding_changes.len(), 1);
-        assert!(diff.completeness_changes.is_empty());
+        assert_eq!(diff.completeness_changes, []);
     }
 
     #[test]

@@ -569,6 +569,6 @@ mod tests {
         )
         .await;
         server.abort();
-        assert!(observations.is_empty());
+        assert_eq!(observations, []);
     }
 }

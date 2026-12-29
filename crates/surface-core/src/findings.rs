@@ -881,7 +881,7 @@ mod tests {
             time::OffsetDateTime::UNIX_EPOCH,
         );
         assert_eq!(findings[0].severity, Severity::Medium);
-        assert!(!findings[0].evidence.is_empty());
+        assert_ne!(findings[0].evidence, []);
     }
 
     #[test]
@@ -987,7 +987,7 @@ mod tests {
                 .as_mut()
                 .expect("wildcard observation")
                 .status = status;
-            assert!(
+            assert_eq!(
                 generate_findings(
                     "example.com",
                     Some(&dns),
@@ -996,8 +996,8 @@ mod tests {
                     &[],
                     &[],
                     time::OffsetDateTime::UNIX_EPOCH,
-                )
-                .is_empty()
+                ),
+                []
             );
         }
 
@@ -1065,7 +1065,7 @@ mod tests {
             DanglingCnameStatus::Indeterminate,
         ] {
             dns.dangling_cnames[0].status = status;
-            assert!(
+            assert_eq!(
                 generate_findings(
                     "example.com",
                     Some(&dns),
@@ -1074,13 +1074,13 @@ mod tests {
                     &[],
                     &[],
                     time::OffsetDateTime::UNIX_EPOCH,
-                )
-                .is_empty()
+                ),
+                []
             );
         }
         dns.dangling_cnames[0].status = DanglingCnameStatus::NxDomain;
         dns.dangling_cnames[0].canonical_target = "not-observed.example".to_owned();
-        assert!(
+        assert_eq!(
             generate_findings(
                 "example.com",
                 Some(&dns),
@@ -1089,8 +1089,8 @@ mod tests {
                 &[],
                 &[],
                 time::OffsetDateTime::UNIX_EPOCH,
-            )
-            .is_empty()
+            ),
+            []
         );
     }
 
@@ -1341,7 +1341,7 @@ mod tests {
             let mut observation = rejected_tls_observation();
             observation.public_key_algorithm = algorithm.map(str::to_owned);
             observation.public_key_bits = bits;
-            assert!(findings_for(&[observation]).is_empty());
+            assert_eq!(findings_for(&[observation]), []);
         }
 
         for oid in [
@@ -1371,7 +1371,7 @@ mod tests {
         ] {
             let mut observation = rejected_tls_observation();
             observation.signature_algorithm = Some(oid.to_owned());
-            assert!(findings_for(&[observation]).is_empty());
+            assert_eq!(findings_for(&[observation]), []);
         }
 
         for protocol in ["TLSv1_0", "TLSv1_1"] {
@@ -1393,7 +1393,7 @@ mod tests {
         for protocol in ["TLSv1_0 ", "tlsv1_0", "TLSv1.0", "TLSv1_2", "TLSv1_3", ""] {
             let mut observation = rejected_tls_observation();
             observation.protocol_version = Some(protocol.to_owned());
-            assert!(findings_for(&[observation]).is_empty());
+            assert_eq!(findings_for(&[observation]), []);
         }
     }
 
@@ -1585,7 +1585,7 @@ mod tests {
             let dnssec = non_bogus_dns.dnssec.as_mut().expect("DNSSEC observation");
             dnssec.status = status;
             dnssec.checked_rrsets[0].status = status;
-            assert!(
+            assert_eq!(
                 generate_findings(
                     "example.com",
                     Some(&non_bogus_dns),
@@ -1594,8 +1594,8 @@ mod tests {
                     &[],
                     &[],
                     time::OffsetDateTime::UNIX_EPOCH,
-                )
-                .is_empty()
+                ),
+                []
             );
         }
     }
