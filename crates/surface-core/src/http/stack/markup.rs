@@ -23,7 +23,12 @@ impl Detector<'_> {
                     self.inline = Some(Inline::Style);
                 }
             }
-            b"astro-island" | b"astro-slot" | b"astro-static-slot" => self.tech.framework("Astro"),
+            b"astro-island" => {
+                self.tech.framework("Astro");
+                self.asset(attribute(tag, b"component-url"), Kind::IslandModule);
+                self.asset(attribute(tag, b"renderer-url"), Kind::IslandModule);
+            }
+            b"astro-slot" | b"astro-static-slot" => self.tech.framework("Astro"),
             b"leptos-island" | b"leptos-children" => self.tech.framework("Leptos"),
             b"turbo-frame" | b"turbo-stream" => {
                 self.tech.libraries.insert("Turbo".to_owned());

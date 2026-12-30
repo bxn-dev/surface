@@ -213,6 +213,123 @@ fn recognizes_frameworks_and_packages_in_the_document_body() {
         tech.libraries,
         ["jQuery", "Three.js", "htmx"].map(str::to_owned).into()
     );
+    let packages = detect(
+        r#"<script src="/jquery-3.7.1"></script>
+        <script type=module>import debounce from 'lodash.debounce'</script>"#,
+    );
+    assert_eq!(
+        packages.libraries,
+        ["jQuery", "Lodash"].map(str::to_owned).into()
+    );
+}
+
+#[test]
+fn recognizes_framework_names_inside_bundle_filenames() {
+    for (html, framework) in [
+        (
+            "<script src='/js/vendor-react-D8f3.js?v=1#app'></script>",
+            "React",
+        ),
+        (
+            "<link rel=modulepreload href='//cdn.test/React-DOM_a1.mjs'>",
+            "React",
+        ),
+        (
+            "<script type=module>import('./chunk~react-dom.123.js')</script>",
+            "React",
+        ),
+        (
+            "<script type=module>import 'vendor-astro.A1.js?from=/app'</script>",
+            "Astro",
+        ),
+        (
+            "<link rel=preload as=script href='/react_jsx-runtime-A1.js'>",
+            "React",
+        ),
+        (
+            "<script src='/js/vendor.ReactDOM.D8f3.cjs'></script>",
+            "React",
+        ),
+        (
+            "<script src='/build/astro-runtime-D8f3.js'></script>",
+            "Astro",
+        ),
+        (
+            "<script src='Header.astro_astro_type_script_index_0_lang.A1.js'></script>",
+            "Astro",
+        ),
+        (
+            "<link rel=stylesheet href='/styles/Layout.Astro.D8f3.css'>",
+            "Astro",
+        ),
+    ] {
+        assert_eq!(
+            detect(html).frameworks,
+            [framework.to_owned()].into(),
+            "{html}"
+        );
+    }
+    for html in [
+        "<astro-island renderer-url='/js/react-client.abc.js'></astro-island>",
+        "<astro-island component-url='/js/cart.react.abc.js'></astro-island>",
+        "<script src='/js/vendor.astro-react.abc.js'></script>",
+    ] {
+        let tech = detect(html);
+        assert_eq!(
+            tech.frameworks,
+            ["Astro", "React"].map(str::to_owned).into(),
+            "{html}"
+        );
+        assert!(tech.formats.contains("JavaScript"), "{html}");
+    }
+}
+
+#[test]
+fn island_modules_only_contribute_filenames() {
+    let tech = detect(
+        r#"<astro-island renderer-url="https://cdn.example.com/wp-content/cache/vendor-react.A1.js?token=hidden"></astro-island>"#,
+    );
+    assert!(tech.external_services.is_empty());
+    assert!(tech.cms.is_empty());
+    assert!(tech.frameworks.contains("React"));
+
+    let tech = detect(
+        r#"<astro-island component-url="https://user:pass@cdn.example.com/react.js"
+            renderer-url="/index.js?name=react-dom.js"></astro-island>"#,
+    );
+    assert_eq!(tech.frameworks, ["Astro".to_owned()].into());
+}
+
+#[test]
+fn accepts_a_standalone_filename_but_not_prose_or_unrelated_assets() {
+    assert!(
+        detect("  wp-emoji-release.min.js\n")
+            .cms
+            .contains("WordPress")
+    );
+    let js = detect("vendor-react-D8f3.JS");
+    assert!(js.frameworks.contains("React"));
+    assert!(js.formats.contains("JavaScript"));
+    let css = detect("Layout.astro.A1.css");
+    assert!(css.frameworks.contains("Astro"));
+    assert!(css.formats.contains("CSS"));
+    for html in [
+        "See vendor-react-D8f3.js or Layout.astro.A1.css",
+        "React",
+        "<p>Example: vendor-react-D8f3.js</p>",
+        "<script src='/js/vendor-preact-reactive-astronomy.js'></script>",
+        "<script src='/react/astro/index.js?source=vendor-react.js#astro.js'></script>",
+        "<script src='/js/vendor-react.js.map'></script>",
+        "<script src='/js/react.js.map'></script>",
+        "<script type=module>import 'react.js.map'</script>",
+        "<script src='/styles/react.css'></script>",
+        "<script src='/react@18/styles.css'></script>",
+        "<link rel=stylesheet href='/js/vendor-react.js'>",
+        "<img src='/images/vendor-react.js'><a href='/astro-runtime.js'>Download</a>",
+        "<script>const text = 'vendor-react.js';</script>",
+    ] {
+        assert!(detect(html).frameworks.is_empty(), "{html}");
+    }
 }
 
 #[test]

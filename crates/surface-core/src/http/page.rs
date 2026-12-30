@@ -54,6 +54,7 @@ pub(super) fn parse(
     let mut templates = 0;
     let mut in_head = true;
     let mut detector = Detector::new(technologies, domain);
+    detector.standalone_filename(body);
     for token in Tokenizer::new_with_emitter(body, emitter).flatten() {
         match &token {
             Token::StartTag(tag) if tag.name == b"template" => templates += 1,

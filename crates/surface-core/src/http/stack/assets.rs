@@ -3,6 +3,8 @@ use reqwest::Url;
 use super::{Detector, WebTechnologies};
 
 const MAX_DOMAINS: usize = 32;
+const MAX_ASSET_PATH_BYTES: usize = 4096;
+const BUNDLE_SEPARATORS: [char; 4] = ['.', '-', '_', '~'];
 
 pub(super) fn registrable(host: &str) -> Option<&str> {
     let domain = psl::domain(host.trim_end_matches('.').as_bytes())?;
@@ -33,14 +35,49 @@ fn emdash_image(reference: &str) -> bool {
 pub(super) enum Kind {
     Script,
     Style,
+    IslandModule,
     Image,
     Other,
 }
 
+impl Kind {
+    fn from_filename(file: &str) -> Option<Self> {
+        let (_, ext) = file.rsplit_once('.')?;
+        if ext.eq_ignore_ascii_case("css") {
+            Some(Self::Style)
+        } else if ["js", "mjs", "cjs"]
+            .iter()
+            .any(|js| ext.eq_ignore_ascii_case(js))
+        {
+            Some(Self::Script)
+        } else {
+            None
+        }
+    }
+}
+
 impl Detector<'_> {
+    // A bare filename can be the entire sample. Never search arbitrary page text for it.
+    pub(in crate::http) fn standalone_filename(&mut self, body: &[u8]) {
+        if body.len() <= MAX_ASSET_PATH_BYTES
+            && let Ok(file) = std::str::from_utf8(body.trim_ascii())
+            && let Some(kind) = Kind::from_filename(file)
+            && file
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || BUNDLE_SEPARATORS.contains(&c))
+        {
+            self.tech.format(if kind == Kind::Script {
+                "JavaScript"
+            } else {
+                "CSS"
+            });
+            self.tech.asset_path(file, kind);
+        }
+    }
+
     pub(super) fn asset(&mut self, reference: &str, kind: Kind) {
         let location = reference.split(['?', '#']).next().unwrap_or_default();
-        if location.is_empty() || location.len() > 4096 {
+        if location.is_empty() || location.len() > MAX_ASSET_PATH_BYTES {
             return;
         }
         if kind == Kind::Image && emdash_image(reference) {
@@ -55,7 +92,7 @@ impl Detector<'_> {
         {
             Url::parse(location).ok()
         } else {
-            self.tech.asset_path(location, kind);
+            self.asset_at(location, None, kind);
             return;
         };
         let Some(url) = absolute.filter(|url| {
@@ -65,7 +102,20 @@ impl Detector<'_> {
         }) else {
             return;
         };
-        if let Some(host) = url.domain() {
+        self.asset_at(url.path(), url.domain(), kind);
+    }
+
+    fn asset_at(&mut self, path: &str, host: Option<&str>, kind: Kind) {
+        // Island attributes only supply a module filename, not a service or CMS path.
+        if kind == Kind::IslandModule {
+            let file = path.rsplit('/').next().unwrap_or_default();
+            if Kind::from_filename(file) == Some(Kind::Script) {
+                self.tech.format("JavaScript");
+                self.tech.asset_path(file, Kind::Script);
+            }
+            return;
+        }
+        if let Some(host) = host {
             self.tech.asset_host(host);
             if kind != Kind::Image
                 && self.tech.external_services.len() < MAX_DOMAINS
@@ -76,7 +126,7 @@ impl Detector<'_> {
                 self.tech.external_services.insert(domain.to_owned());
             }
         }
-        self.tech.asset_path(url.path(), kind);
+        self.tech.asset_path(path, kind);
     }
 }
 
@@ -128,13 +178,22 @@ impl WebTechnologies {
                 self.framework(framework);
             }
         }
-        if kind != Kind::Image && file.rsplit_once('.').is_some_and(|(_, ext)| ext == "wasm") {
+        let extension = file.rsplit_once('.').map(|(_, ext)| ext);
+        if kind != Kind::Image && extension == Some("wasm") {
             self.format("WebAssembly");
         }
         if kind == Kind::Script {
             self.loader(&path, file);
         }
-        if matches!(kind, Kind::Script | Kind::Style) {
+        if matches!(kind, Kind::Script | Kind::Style) && !matches!(extension, Some("map" | "wasm"))
+        {
+            if let Some(file_kind) = Kind::from_filename(file) {
+                if file_kind != kind {
+                    return;
+                }
+                self.bundle(file);
+            }
+            // Package names and versions can contain dots without a JS or CSS suffix.
             self.package(file, kind);
             // Versioned package URLs can end in a generic file like `dist/index.js`.
             for segment in path.split('/') {
@@ -144,6 +203,17 @@ impl WebTechnologies {
                 {
                     self.package(package, kind);
                 }
+            }
+        }
+    }
+
+    fn bundle(&mut self, file: &str) {
+        // Match whole parts in `vendor-react-A1.js` or `Header.astro_…js`, not `preact`.
+        for part in file.split(BUNDLE_SEPARATORS) {
+            match part {
+                "react" | "reactdom" => self.framework("React"),
+                "astro" => self.framework("Astro"),
+                _ => {}
             }
         }
     }

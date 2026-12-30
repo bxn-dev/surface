@@ -558,8 +558,8 @@ mod tests {
                 } else {
                     concat!(
                         "<head><title>Local Fixture</title></head><body>",
-                        "<astro-island><div data-reactroot></div></astro-island>",
-                        "<script type=module src='/client.js'></script>",
+                        "<script type=module src='/Header.astro_A1.js'></script>",
+                        "<link rel=modulepreload href='/vendor-react-D8f3.js?v=1'>",
                         "<link rel=preload as=fetch href='/map.wasm'></body>"
                     )
                 };

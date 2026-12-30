@@ -60,6 +60,8 @@ plain text; without a target, a terminal is required.
 
 HTTP, SEO and Stack share one HTTP response. Stack groups passive technology
 hints from response headers, cookie names and up to 128 KiB of unencoded HTML.
+For example, `vendor-react-A1.js` and `Layout.astro.B2.css` indicate React
+and Astro. `preact` does not count as React.
 It does not execute scripts, fetch assets or query plugin lists. Some recognition
 rules are adapted from Quien; see [third-party notices](THIRD_PARTY_NOTICES.md).
 

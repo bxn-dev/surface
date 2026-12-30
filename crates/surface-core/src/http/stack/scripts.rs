@@ -82,7 +82,11 @@ impl Detector<'_> {
     }
 
     fn module(&mut self, specifier: &str) {
-        if specifier.starts_with(['/', '.']) || specifier.contains(':') {
+        let specifier = specifier.split(['?', '#']).next().unwrap_or_default();
+        if specifier.starts_with(['/', '.'])
+            || specifier.contains(':')
+            || (!specifier.contains('/') && specifier.contains('.'))
+        {
             self.asset(specifier, Kind::Script);
         } else if specifier.starts_with("@angular/") {
             self.tech.framework("Angular");
