@@ -4,10 +4,7 @@ Surface is a domain intelligence kit written in Rust. Explore DNS records, mail
 policies, TLS certificates, and web technologies from your terminal. Compare
 reports to see what changed after a deployment.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/stack-dark.png">
-  <img src="docs/assets/screenshots/stack.png" alt="Stack tab showing WordPress, its generator version, and two plugins on wordpress.test">
-</picture>
+![Stack tab showing WordPress, its generator version, and two plugins on wordpress.test](docs/assets/screenshots/stack-dark.png)
 
 **Stack** (`t`) found two plugins in a local copy of WordPress.org:
 `gutenberg` and `pub-sync`.
@@ -31,25 +28,16 @@ surface view examples/cedar.json
 
 **SEO** shows the local page's title, canonical URL, and Open Graph metadata:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/seo-dark.png">
-  <img src="docs/assets/screenshots/seo.png" alt="SEO tab with WordPress page metadata and Open Graph data">
-</picture>
+![SEO tab with WordPress page metadata and Open Graph data](docs/assets/screenshots/seo-dark.png)
 
 **Mail** breaks down the SPF record in `examples/cedar.json`:
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/mail-dark.png">
-  <img src="docs/assets/screenshots/mail.png" alt="Mail tab with expanded SPF terms">
-</picture>
+![Mail tab with expanded SPF terms](docs/assets/screenshots/mail-dark.png)
 
 For **Ports**, run `surface view examples/ports.json` and press `p`. In this
 sample, TCP port 5432 is open. UDP `open|filtered` means no response.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/ports-dark.png">
-  <img src="docs/assets/screenshots/ports.png" alt="Ports tab showing TCP 5432, unanswered UDP probes, and a timeout">
-</picture>
+![Ports tab showing TCP 5432, unanswered UDP probes, and a timeout](docs/assets/screenshots/ports-dark.png)
 
 </details>
 
@@ -119,16 +107,6 @@ surface diff scan.json next.json -o diff.html
 `--tui` opens the finished report in your terminal. Without `-o`, `scan` saves
 `surface-<SCAN_ID>.html` in the current directory. Repeat `-o` to export
 multiple formats: JSON, HTML, SARIF (`.sarif.json`), or CycloneDX (`.cdx.json`).
-
-<details>
-<summary>See an HTML report</summary>
-
-The local server returned HTTP 200 instead of redirecting to HTTPS. The report
-shows the evidence and a suggested fix.
-
-![HTML report showing a score and finding from a local check](docs/assets/screenshots/html-report.png)
-
-</details>
 
 <details>
 <summary>Save scan history in SQLite</summary>
