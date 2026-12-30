@@ -1,189 +1,195 @@
 # Surface
 
-Inspect a domain, URL, or IP from your terminal. Start with a quick lookup,
-move between tabs, or run a bounded exposure scan when you need more detail.
-The target-to-tabs workflow is inspired by [quien](https://github.com/retlehs/quien);
-Surface does not depend on it.
+Surface is a domain intelligence kit written in Rust. Explore DNS records, mail
+policies, TLS certificates, and web technologies from your terminal. Compare
+reports to see what changed after a deployment.
 
-![Offline terminal overview of a simulated cedar.test report](docs/assets/screenshots/terminal-report.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/stack-dark.png">
+  <img src="docs/assets/screenshots/stack.png" alt="Stack tab showing WordPress, its generator version, and two plugins on wordpress.test">
+</picture>
 
-> [!WARNING]
-> Use Surface only on systems you own or are explicitly authorized to assess.
+**Stack** (`t`) found two plugins in a local copy of WordPress.org:
+`gutenberg` and `pub-sync`.
 
 ## Get started
 
-Build from this checkout with Rust 1.89 or newer. With `rustup`, the checkout
-selects the [same toolchain as CI](rust-toolchain.toml).
+From the repository root, install Surface and open the offline `cedar.test`
+demo (Rust 1.89+):
 
 ```bash
 cargo install --locked --path crates/surface-cli
-surface
-```
-
-Enter a target at the prompt. Or open the supplied **simulated**, offline report
-without sending any requests:
-
-```bash
 surface view examples/cedar.json
 ```
 
-`surface view` opens a read-only browser, or prints plain text when redirected.
-The `cedar.test` screenshots show synthetic data, not a real assessment.
-Press `t` in the browser to see the simulated Stack tab.
+> [!TIP]
+> Press `m` then `x` to expand the SPF record, or `f` to review findings.
+> Press `?` for help and `q` to quit.
 
-## Choose a workflow
+<details>
+<summary>Explore SEO, mail, and port views</summary>
+
+**SEO** shows the local page's title, canonical URL, and Open Graph metadata:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/seo-dark.png">
+  <img src="docs/assets/screenshots/seo.png" alt="SEO tab with WordPress page metadata and Open Graph data">
+</picture>
+
+**Mail** breaks down the SPF record in `examples/cedar.json`:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/mail-dark.png">
+  <img src="docs/assets/screenshots/mail.png" alt="Mail tab with expanded SPF terms">
+</picture>
+
+For **Ports**, run `surface view examples/ports.json` and press `p`. In this
+sample, TCP port 5432 is open. UDP `open|filtered` means no response.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/ports-dark.png">
+  <img src="docs/assets/screenshots/ports.png" alt="Ports tab showing TCP 5432, unanswered UDP probes, and a timeout">
+</picture>
+
+</details>
+
+## Look up a target
+
+Run `surface` for a prompt or pass a target directly. Replace `example.test`
+with your own domain. The URL examples use a local web server on port 8080.
 
 ```bash
-surface 127.0.0.1                  # interactive lookup
-surface http://127.0.0.1:8080     # start with HTTP
-surface dns example.test          # targeted JSON lookup
-surface stack http://127.0.0.1:8080 # focused stack JSON
-surface mail example.test --dkim-selector selector1
-surface all example.test > report.json
-surface scan 127.0.0.1 --tui -o scan.json -o scan.html
-surface view scan.json             # offline, read-only browser
+surface example.test             # registration data (RDAP)
+surface 127.0.0.1                # IP metadata
+surface http://127.0.0.1:8080    # HTTP response
 ```
 
-Replace `example.test` with an authorized domain for a real lookup. A bare
-domain starts with WHOIS-style registration data from public RDAP; an IP starts
-with IP metadata; an HTTP(S) URL starts with HTTP. Tabs load on first use and
-reuse the result, including errors. `a` loads all applicable lookup groups and
-finalizes findings, without a port scan; for a bare IP it loads only IP
-metadata. `f` then opens findings.
+Tabs load on first use and keep their results. Press `a` to load all applicable
+tabs, then `f` to review findings. For a bare IP, `a` loads only IP metadata.
 
-`surface all TARGET` writes a complete, reloadable Surface JSON report, but is
-still a lookup, not a scan. The focused `whois`, `dns`, `mail`, `tls`, `http`,
-`seo`, `stack`, and `ip` commands write section JSON. `surface TARGET --json`
-prints only the initial section, not the full report. `--plain` prints that
-section as text. Without a usable terminal, a supplied target falls back to
-plain text; without a target, a terminal is required.
+**HTTP**, **SEO**, and **Stack** share one page response. Stack looks for clues
+in headers, cookie names, and the first 128 KiB of unencoded HTML. Even asset
+names like `vendor-react-A1.js` and `Layout.astro.B2.css` can point to React
+and Astro.
 
-HTTP, SEO and Stack share one HTTP response. Stack groups passive technology
-hints from response headers, cookie names and up to 128 KiB of unencoded HTML.
-For example, `vendor-react-A1.js` and `Layout.astro.B2.css` indicate React
-and Astro. `preact` does not count as React.
-It does not execute scripts, fetch assets or query plugin lists. Some recognition
-rules are adapted from Quien; see [third-party notices](THIRD_PARTY_NOTICES.md).
+<details>
+<summary>Keyboard shortcuts and terminal colors</summary>
 
-![Mail tab with expanded SPF terms in the simulated offline report](docs/assets/screenshots/mail.png)
+| Key | Action |
+| --- | --- |
+| `Tab` / `Shift+Tab` or `←` / `→` | Switch tabs |
+| Highlighted letter | Jump to a tab, e.g. `t` for Stack |
+| `j` / `k` or `Page Down` / `Page Up` | Scroll |
+| `r` | Toggle JSON for the current section |
+| `c` | Stop a lookup and keep partial results |
+| `n` | Start a new lookup |
 
-![HTTP tab from a lookup against a local loopback server](docs/assets/screenshots/http.png)
+Set `SURFACE_THEME=light` or `SURFACE_THEME=dark` to select a theme.
+`NO_COLOR` disables color.
 
-![Stack tab showing HTML, JavaScript, WebAssembly, React, Rust and Tailwind CSS in the simulated offline report](docs/assets/screenshots/stack.png)
+</details>
 
-### Keyboard
-
-Use `Tab` / `Shift+Tab` or arrow keys to change tabs, and the highlighted
-letters for direct access. Scroll with arrows, `j` / `k`, or Page Up / Down.
-`?` shows help; `q` quits. `r` switches to the retained section JSON, not
-uncut upstream responses. In Mail, `x` expands local SPF terms. During a live
-lookup, `c` stops work and keeps partial observations; `n` starts a new target.
-Available tabs depend on the target and report.
-
-Set `SURFACE_THEME=light` or `SURFACE_THEME=dark` to select a theme;
-`COLORFGBG` can provide a terminal background hint. `NO_COLOR` disables color.
-
-### Read port results
-
-Open the simulated report with `surface view examples/ports.json` and press
-`p` for Ports. Press `f` for the findings or `r` to see each recorded result,
-including closed ports and the individual ports in a range.
-
-![Offline Ports tab showing open TCP ports, unanswered UDP probes and a timeout](docs/assets/screenshots/ports.png)
-
-`open` means the endpoint responded. UDP `open|filtered` means no response:
-neither a service nor filtering is confirmed. Timeouts are counted separately.
-Here, the **High** finding marks a reachable TCP port commonly used by databases.
-It does not identify a database product.
-
-## Full scans and reports
-
-`scan` runs the applicable built-in checks, including bounded TCP and UDP port
-discovery. Restrict its scope with `--only` or explicit ports:
+### Use the output in scripts
 
 ```bash
-surface scan 127.0.0.1 --only dns,http,tls
-surface scan 127.0.0.1 --ports 80,443 --udp-ports 53 --global-timeout 30s
-surface diff old.json new.json -o diff.html
+surface stack http://127.0.0.1:8080
+surface all http://127.0.0.1:8080 > report.json
+surface view report.json
 ```
 
-`--tui` opens the finished report only in a usable terminal and does not change
-file output. Without `-o`, scans also create a self-contained HTML report in the
-current directory. Repeat `-o` to write additional formats: `.json` for the
-complete report, `.html` for HTML, `.sarif.json` for SARIF, and `.cdx.json`
-for CycloneDX. SARIF and CycloneDX are lossy projections. Unknown extensions
-fall back to HTML with a warning.
+`whois`, `dns`, `mail`, `tls`, `http`, `seo`, `stack`, and `ip` each write one
+section as JSON. Use `all` to save a complete lookup for `surface view`.
 
-![Self-contained HTML report generated by a local scan](docs/assets/screenshots/html-report.png)
+`surface TARGET --json` prints the initial section as JSON; `--plain` prints
+it as text. Redirecting `surface view` also produces plain text.
 
-SQLite history is opt-in. A normal scan opens no database:
+## Scan and compare
+
+`scan` adds TCP and UDP port checks. This example uses `--only` to compare
+ports and HTTP responses before and after a change:
 
 ```bash
-surface scan 127.0.0.1 --persist --database ./surface.db
+surface scan 127.0.0.1 --only ports,http --tui -o scan.json -o scan.html
+
+# After deploying a change:
+surface scan 127.0.0.1 --only ports,http -o next.json
+surface diff scan.json next.json -o diff.html
+```
+
+`--tui` opens the finished report in your terminal. Without `-o`, `scan` saves
+`surface-<SCAN_ID>.html` in the current directory. Repeat `-o` to export
+multiple formats: JSON, HTML, SARIF (`.sarif.json`), or CycloneDX (`.cdx.json`).
+
+<details>
+<summary>See an HTML report</summary>
+
+The local server returned HTTP 200 instead of redirecting to HTTPS. The report
+shows the evidence and a suggested fix.
+
+![HTML report showing a score and finding from a local check](docs/assets/screenshots/html-report.png)
+
+</details>
+
+<details>
+<summary>Save scan history in SQLite</summary>
+
+Use `--persist` with `--database` to keep a local history:
+
+```bash
+surface scan 127.0.0.1 --only ports,http --persist --database ./surface.db
 surface history list --database ./surface.db
+```
+
+Set `SCAN_ID` to an ID from the list to retrieve a report. Use `--dry-run`
+to preview which scans a retention policy would remove.
+
+```bash
+surface history show "$SCAN_ID" --database ./surface.db -o show.json
+surface history prune --database ./surface.db --older-than 180d --dry-run
 surface database backup --database ./surface.db --output ./surface.backup.db
 surface database verify --database ./surface.backup.db
 ```
 
-<details>
-<summary>Signing, history, recovery, and scan inputs</summary>
+**Restore replaces the destination database.** Close processes using it first.
 
-Sign exact report bytes with a 32-byte hexadecimal Ed25519 private key and
-verify the detached signature with the corresponding public key. Reformatting
-the report changes its bytes and invalidates the signature.
+```bash
+surface database restore --database ./surface.db --input ./surface.backup.db
+```
+
+</details>
+
+<details>
+<summary>Sign and verify a report</summary>
+
+Use a pair of hex-encoded Ed25519 keys (32 bytes each). On Unix, restrict
+access to the private key with `chmod 600 private-key.hex`. The signature
+covers the exact bytes of the report.
 
 ```bash
 surface report sign scan.json --key private-key.hex --signature scan.sig.json
 surface report verify scan.json --signature scan.sig.json --public-key public-key.hex
 ```
 
-Use an ID from `surface history list` to inspect a saved report. Preview
-retention candidates without deleting them:
-
-```bash
-surface history show <SCAN_ID> --database ./surface.db -o show.json
-surface history prune --database ./surface.db --older-than 180d --dry-run
-```
-
-Before restoring, verify the backup as shown above and close processes using the
-destination database. Restore is a separate operation that replaces it:
-
-```bash
-surface database restore --database ./surface.db --input ./surface.backup.db
-```
-
-For a scan, `--intelligence-bundle PATH` supplies an offline intelligence
-bundle; `--subdomain HOST` and `--dkim-selector SELECTOR` supply explicit
-subdomains and DKIM selectors. The latter two options are repeatable.
-
 </details>
 
-Run `surface --help`, `surface scan --help`, or a subcommand's `--help` for
-options, including report signing, history, and recovery.
+**Exit codes:** `0` success · `1` invalid input or configuration · `2` completed
+scan with high or critical findings · `3` incomplete, interrupted, or failed operation.
 
-## Scope and privacy
+## Documentation
 
-Active scan targets are explicit IPs and primary-target DNS A/AAAA results.
-MX/NS records, redirects, links, certificate names, and related domains do not
-expand that set. Lookup and scan requests can contact DNS, target services,
-public RDAP registries and other third-party intelligence providers; the target
-or its addresses may be disclosed to them. Results and generated files can
-contain sensitive infrastructure data.
-
-Surface does not crawl, authenticate, brute-force, exploit, or establish that a
-target is secure. Timeouts and incomplete evidence need review. See
-[limitations](docs/limitations.md) for the evidence and scope boundaries.
-
-## Exit codes
-
-`0` means success; `1` means invalid input or configuration; `2` means a
-completed scan has high or critical findings; `3` means incomplete or
-interrupted work, or an operation failed. Inspect any partial output.
-
-## More information
+Run `surface --help` or `surface scan --help` for options.
 
 - [Architecture](docs/architecture.md)
 - [Report schema](docs/report-schema.md)
 - [Scoring](docs/scoring.md)
 - [Database and recovery](docs/database-schema.md)
-- [Contributing](CONTRIBUTING.md)
+- [Scope, evidence, and privacy](docs/limitations.md)
+
+## Credits
+
+[Quien](https://github.com/retlehs/quien) by Ben Word inspired the tabbed lookup
+workflow. Surface also adapts some of its technology detection rules. See
+[third-party notices](THIRD_PARTY_NOTICES.md).
+
+The Stack and SEO screenshots use the [WordPress.org](https://wordpress.org/)
+homepage served locally at `wordpress.test`.
