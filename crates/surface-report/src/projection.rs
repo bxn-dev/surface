@@ -7,8 +7,32 @@ use std::net::{IpAddr, SocketAddr};
 use surface_core::{
     DetectionConfidence, PartialSshAlgorithmSelections, PortObservation, PortState, ScanReport,
     ScanStatus, ServiceKind, ServiceObservation, Severity, SshAlgorithmSelections,
-    SshPostureOutcome, TransportProtocol,
+    SshPostureOutcome, TransportProtocol, WebTechnologies,
 };
+
+pub(crate) fn web_stack(tech: &WebTechnologies) -> impl Iterator<Item = (&'static str, String)> {
+    [
+        ("Formats", &tech.formats),
+        ("Frameworks", &tech.frameworks),
+        ("Languages & runtimes", &tech.runtimes),
+        ("Build tools", &tech.tooling),
+        ("CMS", &tech.cms),
+        ("WP plugins", &tech.plugins),
+        ("JS libraries", &tech.libraries),
+        ("CSS tools", &tech.css),
+        ("Hosting & CDN", &tech.infrastructure),
+        ("External domains", &tech.external_services),
+    ]
+    .into_iter()
+    .filter(|(_, group)| !group.is_empty())
+    .map(|(label, group)| {
+        let mut names = group.iter().map(String::as_str).collect::<Vec<_>>();
+        if let Some(index) = names.iter().position(|name| *name == "HTML") {
+            names[..=index].rotate_right(1);
+        }
+        (label, names.join(" · "))
+    })
+}
 
 // Keep stored descriptions intact for signatures, exports and semantic diffs. Match only
 // Surface's own wording so that other details in imported reports survive unchanged.

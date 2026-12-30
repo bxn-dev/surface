@@ -30,7 +30,7 @@ pub enum ReportSection {
     Http,
     /// Search-related signals observable in the retained HTTP evidence.
     Seo,
-    /// Server and service hints, not confirmed product identifications.
+    /// Web formats, technologies, server headers and observed services.
     Stack,
     /// Primary addresses, network registrations and observed routes.
     Ip,
@@ -794,20 +794,32 @@ fn link_preview(rows: &mut Rows, meta: &PageMetadata, title: Option<&str>) {
 
 fn stack(rows: &mut Rows, report: &ScanReport) {
     for response in &report.http {
-        rows.heading("Web stack  ·  reported by the site");
+        rows.heading("Web stack");
         rows.mark("URL", response.effective_url(), Tone::Accent);
+        if let Some(status) = response.status.filter(|s| !(200..300).contains(s)) {
+            rows.mark("Status", status, http_tone(status));
+        }
         if let Some(error) = &response.error {
             rows.mark("Error", error, Tone::Bad);
             if response.status.is_none() {
                 continue;
             }
         }
+        for (label, names) in projection::web_stack(&response.technologies) {
+            rows.field(label, names);
+        }
         rows.optional("Server", response.headers.get("server"));
         rows.optional("Powered by", response.headers.get("x-powered-by"));
-        if let Some(meta) = &response.page {
-            rows.optional("Generator", meta.generator.as_deref());
+        if let Some(generator) = response.page.as_ref().and_then(|p| p.generator.as_deref())
+            && !response.technologies.cms.contains(generator)
+            && !response.technologies.frameworks.contains(generator)
+        {
+            rows.field("Generator", generator);
         }
         rows.optional("Protocol", response.version.as_deref());
+        if response.body_truncated {
+            body_sample(rows, response);
+        }
     }
     if !report.services.is_empty() {
         rows.heading("Observed services");
@@ -944,6 +956,84 @@ mod tests {
 
     fn example() -> ScanReport {
         serde_json::from_str(include_str!("../../../examples/cedar.json")).expect("offline report")
+    }
+
+    #[test]
+    fn stack_matches_the_stored_inventory_in_all_views() {
+        let mut report = example();
+        let http = &mut report.http[0];
+        http.body_truncated = true;
+        http.status = Some(503);
+        http.technologies.plugins.insert("Example & Co.".into());
+        let text = ReportSection::Stack.text(&report);
+        assert!(text.contains("Status: 503"));
+        assert!(text.contains("bytes (truncated)"));
+        assert!(!text.contains("Generator: Hugo"));
+        for value in [
+            "Formats: HTML · CSS · JavaScript · WebAssembly",
+            "Frameworks: React",
+            "Languages & runtimes: Rust",
+            "Build tools: wasm-bindgen",
+            "CMS: Hugo",
+            "WP plugins: Example & Co.",
+            "CSS tools: Tailwind CSS",
+            "External domains: maps.test",
+        ] {
+            assert!(text.contains(value), "{value}");
+            assert!(crate::render_terminal(&report).contains(value), "{value}");
+        }
+        let html = crate::render_html(&report);
+        assert!(html.contains("HTML · CSS · JavaScript · WebAssembly"));
+        assert!(html.contains("Example &amp; Co."));
+        let focused: serde_json::Value =
+            serde_json::from_str(&ReportSection::Stack.json(&report).unwrap()).unwrap();
+        let stored = serde_json::to_value(&report).unwrap();
+        let page = &focused["stack"][0];
+        assert_eq!(page["status"], 503);
+        assert_eq!(page["body_truncated"], true);
+        assert_eq!(page["technologies"], stored["http"][0]["technologies"]);
+        assert!(page["technologies"].get("libraries").is_none());
+        report.http[0].page.as_mut().unwrap().generator = Some("Hugo 0.145".into());
+        assert!(
+            ReportSection::Stack
+                .text(&report)
+                .contains("Generator: Hugo 0.145")
+        );
+    }
+
+    #[test]
+    fn stack_preserves_legacy_reports_and_escapes_imported_labels() {
+        let mut old = serde_json::to_value(example()).unwrap();
+        old["http"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("technologies");
+        let mut report: ScanReport = serde_json::from_value(old).unwrap();
+        assert!(report.http[0].technologies.is_empty());
+        assert!(
+            !ReportSection::Stack
+                .json(&report)
+                .unwrap()
+                .contains("technologies")
+        );
+        assert!(
+            !crate::render_json(&report)
+                .unwrap()
+                .contains("technologies")
+        );
+        let text = ReportSection::Stack.text(&report);
+        assert!(text.contains("Server: Caddy"));
+        assert!(text.contains("Generator: Hugo"));
+        assert!(!text.contains("Frameworks"));
+        report.http[0]
+            .technologies
+            .plugins
+            .insert("<tag>\x1b[31m".into());
+        assert!(!ReportSection::Stack.text(&report).contains('\x1b'));
+        assert!(!crate::render_terminal(&report).contains('\x1b'));
+        let html = crate::render_html(&report);
+        assert!(html.contains("&lt;tag&gt;"));
+        assert!(!html.contains("<tag>"));
     }
 
     #[test]

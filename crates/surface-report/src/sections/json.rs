@@ -5,7 +5,7 @@ use surface_core::{
     BgpRouteObservation, DkimObservation, DnsObservation, DnsRecord, DomainRegistration, Finding,
     HostObservation, HttpObservation, MailObservation, NetworkRegistrationObservation,
     NormalizedTarget, PageMetadata, ResolvedHost, ScanError, ScanReport, ScanStatus,
-    ServiceObservation, SkippedCheck, TlsObservation,
+    ServiceObservation, SkippedCheck, TlsObservation, WebTechnologies,
 };
 
 use super::ReportSection;
@@ -86,10 +86,14 @@ struct SearchSignals<'a> {
 #[derive(Serialize)]
 struct WebStack<'a> {
     url: &'a str,
+    status: Option<u16>,
+    body_truncated: bool,
     http_version: Option<&'a str>,
     server: Option<&'a str>,
     powered_by: Option<&'a str>,
     generator: Option<&'a str>,
+    #[serde(skip_serializing_if = "WebTechnologies::is_empty")]
+    technologies: &'a WebTechnologies,
     error: Option<&'a str>,
 }
 
@@ -151,6 +155,8 @@ impl ReportSection {
                     .iter()
                     .map(|page| WebStack {
                         url: page.effective_url(),
+                        status: page.status,
+                        body_truncated: page.body_truncated,
                         http_version: page.version.as_deref(),
                         server: page.headers.get("server").map(String::as_str),
                         powered_by: page.headers.get("x-powered-by").map(String::as_str),
@@ -158,6 +164,7 @@ impl ReportSection {
                             .page
                             .as_ref()
                             .and_then(|meta| meta.generator.as_deref()),
+                        technologies: &page.technologies,
                         error: page.error.as_deref(),
                     })
                     .collect(),

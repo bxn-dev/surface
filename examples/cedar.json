@@ -111,6 +111,15 @@
       "og_title": "Cedar Field Guide",
       "og_description": "Explore the forests of the Pacific Northwest."
     },
+    "technologies": {
+      "formats": ["CSS", "HTML", "JavaScript", "WebAssembly"],
+      "frameworks": ["React"],
+      "runtimes": ["Rust"],
+      "tooling": ["wasm-bindgen"],
+      "cms": ["Hugo"],
+      "css": ["Tailwind CSS"],
+      "external_services": ["maps.test"]
+    },
     "body_bytes": 16204,
     "body_truncated": false,
     "robots_txt": true,

@@ -48,7 +48,7 @@ pub(super) enum Command {
     Http { target: String },
     /// Page metadata and standard path responses as JSON.
     Seo { target: String },
-    /// Web stack hints from the observed response as JSON.
+    /// Web formats, frameworks, CMS, plugins and related technologies as JSON.
     Stack { target: String },
     /// Primary addresses, network registrations and routing as JSON.
     Ip { target: String },

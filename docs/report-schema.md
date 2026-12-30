@@ -21,6 +21,15 @@ claims. HTTP, SEO and Stack share the same bounded body sample. No link is
 followed to collect these fields, and the body is not stored. Web requests
 support HTTP/2.
 
+`http[].technologies` is optional in complete reports and defaults to empty
+for older reports. Focused Stack JSON exposes the same data at
+`stack[].technologies`. Each present group is a nonempty sorted list of names:
+`formats`, `frameworks`, `runtimes`, `tooling`, `cms`, `plugins`, `libraries`,
+`css`, `infrastructure`, or `external_services`. Formats such as HTML, CSS,
+JavaScript and WebAssembly are separate from frameworks and runtimes. At most
+32 WordPress plugins and 32 external registrable domains are retained. The
+inventory contains no raw scripts, asset URLs or cookie values.
+
 `http[].path_statuses` records exact HEAD response status codes when available.
 Legacy non-404 flags are not proof that a path exists.
 
@@ -38,7 +47,7 @@ Top-level fields:
 | `dns` | Raw DNS, at most 16 resolver-returned primary CNAME edges and conservative destination statuses, deduplicated primary-target addresses, passive mail interpretation, DNS errors, bounded primary-host DNSSEC validation, optional authoritative AXFR counts, and conservative wildcard-DNS status |
 | `hosts` | Sorted transport-aware observations; UDP silence is `open_filtered`, never `open` |
 | `services` | Sanitized/capped protocol evidence, explicitly low-confidence port hints, and bounded SSH posture details for already identified SSH endpoints |
-| `http` | Bounded redirects, headers, cookies without values, metadata, and endpoint errors |
+| `http` | Bounded redirects, headers, cookies without values, metadata, technology hints, and endpoint errors |
 | `tls` | One validating handshake per deduplicated applicable implicit-TLS endpoint, negotiated protocol/cipher on success, and bounded parsed presented-certificate evidence on success or certificate rejection |
 | `findings` | Stable evidence-backed interpretations sorted by severity and ID |
 | `errors` | Recoverable and fatal stage errors |
@@ -61,6 +70,10 @@ Every pre-identification line and the SSH-2.0 or SSH-1.99 identification line mu
 `tls` observations add `cipher_suite`, `certificate_chain_length`, `leaf_certificate_sha256`, `public_key_bits`, and `subject_alt_names_truncated`. These fields default to `null`, `null`, `null`, `null`, and `false` when older JSON is read. Successful handshakes populate negotiated fields and validated certificate evidence. When the normal WebPKI verifier rejects a presented certificate, `handshake_succeeded` remains `false`, `certificate_trusted` and `hostname_matches` remain `null`, and the same bounded parsed certificate fields may still be populated; the validation error remains generic and sanitized. `leaf_certificate_sha256` is exactly 64 lowercase hexadecimal characters over the leaf DER; `public_key_bits` is present only when x509-parser reports a nonzero size. Surface records the peer-supplied chain length but inspects at most the first 16 certificates and at most 1,048,576 cumulative DER bytes. It retains at most 128 unique DNS SANs normalized to lowercase without a trailing root dot and canonical textual IPv4/IPv6 SANs. `subject_alt_names_truncated` is true when another unique supported SAN is omitted. Bound limitations appear in the observation's `errors`; certificate DER is dropped after parsing and never serialized, retained, or logged. Existing subject, issuer, serial, validity, public-key OID, and signature OID meanings are unchanged. Exact direct fields can additionally produce `TLS-CERT-WEAK-RSA-KEY`, `TLS-CERT-SHA1-SIGNATURE`, or `TLS-OBSOLETE-PROTOCOL`; all three are Medium/high-confidence and follow the existing severity-based exposure deduction. Unknown, zero, non-RSA, near-match OID, and nonexact protocol values produce none of these findings. The obsolete-protocol rule recognizes only `TLSv1_0` and `TLSv1_1`; current rustls negotiation remains TLS 1.2/1.3. No broad cipher finding is generated.
 
 No field contains ANSI escape sequences. Target-controlled banners, headers, bodies, errors, and HTML fields are capped or sanitized. Additive fields may appear without a schema-version change; incompatible changes require a schema-version change.
+
+Readable outputs omit repeated generic finding limitations. Complete Surface
+JSON retains the findings and their limitations; errors and measurement states
+remain visible in readable outputs.
 
 Optional SQLite history stores this complete JSON unchanged alongside normalized query metadata. Retrieval returns the original report schema version; persistence does not reinterpret or update historical content.
 

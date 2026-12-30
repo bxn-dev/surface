@@ -29,6 +29,7 @@ surface view examples/cedar.json
 
 `surface view` opens a read-only browser, or prints plain text when redirected.
 The `cedar.test` screenshots show synthetic data, not a real assessment.
+Press `t` in the browser to see the simulated Stack tab.
 
 ## Choose a workflow
 
@@ -36,6 +37,7 @@ The `cedar.test` screenshots show synthetic data, not a real assessment.
 surface 127.0.0.1                  # interactive lookup
 surface http://127.0.0.1:8080     # start with HTTP
 surface dns example.test          # targeted JSON lookup
+surface stack http://127.0.0.1:8080 # focused stack JSON
 surface mail example.test --dkim-selector selector1
 surface all example.test > report.json
 surface scan 127.0.0.1 --tui -o scan.json -o scan.html
@@ -56,12 +58,16 @@ prints only the initial section, not the full report. `--plain` prints that
 section as text. Without a usable terminal, a supplied target falls back to
 plain text; without a target, a terminal is required.
 
-HTTP, SEO and Stack share one page load. You can check the title, canonical
-URL, Open Graph tags and software hints without fetching linked pages.
+HTTP, SEO and Stack share one HTTP response. Stack groups passive technology
+hints from response headers, cookie names and up to 128 KiB of unencoded HTML.
+It does not execute scripts, fetch assets or query plugin lists. Some recognition
+rules are adapted from Quien; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ![Mail tab with expanded SPF terms in the simulated offline report](docs/assets/screenshots/mail.png)
 
 ![HTTP tab from a lookup against a local loopback server](docs/assets/screenshots/http.png)
+
+![Stack tab showing HTML, JavaScript, WebAssembly, React, Rust and Tailwind CSS in the simulated offline report](docs/assets/screenshots/stack.png)
 
 ### Keyboard
 

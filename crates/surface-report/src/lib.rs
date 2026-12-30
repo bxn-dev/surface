@@ -127,6 +127,9 @@ pub fn render_terminal(report: &ScanReport) -> String {
                 let _ = write!(output, "  HSTS={}", hsts_label(http.hsts_state()));
             }
             let _ = writeln!(output, "  security.txt={}", option_bool(http.security_txt));
+            for (label, names) in projection::web_stack(&http.technologies) {
+                let _ = writeln!(output, "    {label}: {}", clean_terminal(&names));
+            }
             for redirect in &http.redirects {
                 let _ = writeln!(
                     output,
@@ -649,6 +652,20 @@ pub fn render_html(report: &ScanReport) -> String {
         .map(|http| {
             let effective_url = http.effective_url();
             let hsts_state = hsts_label(http.hsts_state());
+            let stack = projection::web_stack(&http.technologies)
+                .map(|(label, names)| {
+                    format!(
+                        "<li><strong>{}:</strong> {}</li>",
+                        escape_html(label),
+                        escape_html(&names)
+                    )
+                })
+                .collect::<String>();
+            let stack = if stack.is_empty() {
+                stack
+            } else {
+                format!("<h4>Web stack</h4><ul>{stack}</ul>")
+            };
             let redirects = http
                 .redirects
                 .iter()
@@ -688,7 +705,7 @@ pub fn render_html(report: &ScanReport) -> String {
                 })
                 .collect::<String>();
             format!(
-                "<article class=\"card\"><h3><code>{}</code></h3><p><strong>Status:</strong> {} · <strong>Final URL:</strong> <code>{}</code> · <strong>Protocol:</strong> {} · <strong>Latency:</strong> {} ms</p><p><strong>Title:</strong> {} · <strong>HSTS:</strong> {hsts_state} · <strong>security.txt:</strong> {} · <strong>robots.txt:</strong> {} · <strong>sitemap.xml:</strong> {}</p><p><strong>Retained body:</strong> {} bytes{}</p><h4>Redirects</h4><ul>{}</ul><details><summary>Selected headers</summary><ul>{}</ul></details><details><summary>Cookies (values omitted)</summary><ul>{}</ul></details>{}</article>",
+                "<article class=\"card\"><h3><code>{}</code></h3><p><strong>Status:</strong> {} · <strong>Final URL:</strong> <code>{}</code> · <strong>Protocol:</strong> {} · <strong>Latency:</strong> {} ms</p><p><strong>Title:</strong> {} · <strong>HSTS:</strong> {hsts_state} · <strong>security.txt:</strong> {} · <strong>robots.txt:</strong> {} · <strong>sitemap.xml:</strong> {}</p><p><strong>Retained body:</strong> {} bytes{}</p>{stack}<h4>Redirects</h4><ul>{}</ul><details><summary>Selected headers</summary><ul>{}</ul></details><details><summary>Cookies (values omitted)</summary><ul>{}</ul></details>{}</article>",
                 escape_html(&http.url),
                 http.status.map_or_else(|| "error".to_owned(), |status| status.to_string()),
                 escape_html(effective_url),

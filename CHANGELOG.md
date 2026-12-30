@@ -24,6 +24,9 @@ All notable changes are documented here.
 
 ### Added
 
+- Passive Stack technology groups from the shared HTTP response, with a Stack
+  tab and focused `surface stack` JSON; schema `0.4.0` gains optional
+  technology lists without changing the version.
 - On-demand cached terminal lookups, focused JSON commands, a complete lookup
   report without port discovery, and an offline JSON report browser.
 - Optional public domain RDAP registration metadata in lookup reports, with a DENIC fallback for `.de` when the bootstrap entry is missing; IP lookup permits at most one verified RIR handoff for the same IP, without changing scans.
