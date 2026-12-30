@@ -281,7 +281,7 @@ pub fn render_diff_html(diff: &ScanDiff) -> String {
         changes
     };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Surface scan diff</title><style>body{{font:16px system-ui;max-width:70rem;margin:2rem auto;padding:0 1rem}}table{{border-collapse:collapse;width:100%}}th,td{{padding:.5rem;border-bottom:1px solid #888;text-align:left}}code{{overflow-wrap:anywhere}}</style></head><body><main><h1>Surface scan diff</h1><p><strong>Target:</strong> <code>{}</code></p><p><strong>Old:</strong> <code>{}</code><br><strong>New:</strong> <code>{}</code></p><table><thead><tr><th>Operation</th><th>Category</th><th>Key</th><th>Significance</th></tr></thead><tbody>{rows}</tbody></table><p>Changes are externally observed differences, not proof of compromise or security.</p></main></body></html>\n",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Surface scan diff</title><style>body{{font:16px system-ui;max-width:70rem;margin:2rem auto;padding:0 1rem}}table{{border-collapse:collapse;width:100%}}th,td{{padding:.5rem;border-bottom:1px solid #888;text-align:left}}code{{overflow-wrap:anywhere}}</style></head><body><main><h1>Surface scan diff</h1><p><strong>Target:</strong> <code>{}</code></p><p><strong>Old:</strong> <code>{}</code><br><strong>New:</strong> <code>{}</code></p><table><thead><tr><th>Operation</th><th>Category</th><th>Key</th><th>Significance</th></tr></thead><tbody>{rows}</tbody></table></main></body></html>\n",
         escape_html(&diff.new_scan.target),
         escape_html(&diff.old_scan.scan_id),
         escape_html(&diff.new_scan.scan_id),
@@ -704,7 +704,7 @@ mod tests {
         SshPostureOutcome, TlsObservation, TransportProtocol, normalize_target,
     };
 
-    use super::{Change, diff_reports, render_diff_json, render_diff_terminal};
+    use super::{Change, diff_reports, render_diff_html, render_diff_json, render_diff_terminal};
 
     fn report() -> ScanReport {
         let mut report = ScanReport::not_started(
@@ -1049,5 +1049,8 @@ mod tests {
             diff.summary.added + diff.summary.removed + diff.summary.changed,
             0
         );
+        let html = render_diff_html(&diff);
+        assert!(html.contains("No semantic changes."));
+        assert!(!html.contains("not proof"));
     }
 }

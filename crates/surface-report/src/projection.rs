@@ -10,6 +10,46 @@ use surface_core::{
     SshPostureOutcome, TransportProtocol,
 };
 
+// Keep stored descriptions intact for signatures, exports and semantic diffs. Match only
+// Surface's own wording so that other details in imported reports survive unchanged.
+pub(crate) fn finding_description(description: &str) -> &str {
+    match description {
+        "Two random child names returned identical non-empty DNS answer fingerprints. This is contextual routing evidence and is not automatically a vulnerability." => {
+            "Two random child names returned identical non-empty DNS answer fingerprints."
+        }
+        "A directly observed primary-target CNAME destination returned conclusive NXDOMAIN across the selected address queries. This is a potential dangling CNAME indicator; ownership, claimability, and takeover feasibility were not tested." => {
+            "All selected address queries for the CNAME destination returned NXDOMAIN."
+        }
+        "A TCP connection succeeded on a port commonly used by database or data-store software; the product was not inferred solely from the port." => {
+            "A TCP connection succeeded on a common database or data-store port."
+        }
+        "RFC 4253 client-first KEXINIT preference intersection inferred the listed legacy selection before any completed key exchange. Surface closed after KEXINIT, so no cryptographic negotiation completed, and this does not establish server preference." => {
+            "The client-first algorithm match selected legacy algorithms. Surface closed the connection after KEXINIT."
+        }
+        "The endpoint returned Server or X-Powered-By metadata; this is informational and does not prove a vulnerability." => {
+            "The response included a Server or X-Powered-By header."
+        }
+        other => other,
+    }
+}
+
+pub(crate) fn observation_notes(items: &[String]) -> impl Iterator<Item = &str> {
+    items.iter().map(String::as_str).filter(|item| {
+        !matches!(
+            item.trim_end_matches('.'),
+            "Shared DNS infrastructure does not prove common ownership"
+                | "RIPE RIS is observer-dependent and network-info uses eight-hour data dumps"
+                | "Random probe answers were not scanned or used as downstream targets"
+                | "Destination addresses were not scanned or used as downstream targets"
+                | "Ownership, claimability, and takeover feasibility were not tested"
+                | "Only selected A/AAAA lookups were performed; ownership, claimability, and takeover feasibility were not tested"
+                | "Validation uses Hickory Resolver's built-in trust anchors and covers only selected primary-host A/AAAA RRsets"
+                | "Detection uses exactly two random UUID-v4 child names and selected A/AAAA plus CNAME lookups"
+                | "Mixed, rotating, incomplete, or errored probe answers are not classified as wildcard DNS"
+        )
+    })
+}
+
 #[derive(Debug)]
 pub(crate) struct SshProjection<'a> {
     pub(crate) protocol: Option<&'a str>,

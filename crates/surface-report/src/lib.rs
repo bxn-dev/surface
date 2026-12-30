@@ -86,7 +86,7 @@ pub fn render_terminal(report: &ScanReport) -> String {
             if posture.selections.kex.is_some() {
                 let _ = writeln!(
                     output,
-                    "    KEXINIT-inferred selections ({}; no completed key exchange): KEX={}  host-key={}",
+                    "    KEXINIT-inferred selections ({}): KEX={}  host-key={}",
                     posture.status,
                     clean_terminal(&bounded_ssh_value(posture.selections.kex)),
                     clean_terminal(&bounded_ssh_value(posture.selections.host_key))
@@ -232,10 +232,6 @@ pub fn render_terminal(report: &ScanReport) -> String {
             certificate_transparency.pages_fetched,
             certificate_transparency.complete
         );
-        let _ = writeln!(
-            output,
-            "  DNS verification is passive only; these names were not actively scanned."
-        );
         for candidate in certificate_transparency
             .candidates
             .iter()
@@ -266,10 +262,7 @@ pub fn render_terminal(report: &ScanReport) -> String {
             clean_terminal(&score.model_version)
         );
         if score.incomplete {
-            let _ = writeln!(
-                output,
-                "  Incomplete scan: score interpretation is limited."
-            );
+            let _ = writeln!(output, "  Incomplete scan.");
         }
         for deduction in &score.deductions {
             let _ = writeln!(
@@ -323,6 +316,18 @@ pub fn render_json(report: &ScanReport) -> Result<String, serde_json::Error> {
     serde_json::to_string_pretty(report)
 }
 
+fn observation_notes_html(items: &[String]) -> String {
+    let mut list = String::new();
+    for note in projection::observation_notes(items) {
+        let _ = write!(list, "<li>{}</li>", escape_html(note));
+    }
+    if list.is_empty() {
+        list
+    } else {
+        format!("<ul>{list}</ul>")
+    }
+}
+
 /// Renders a self-contained, escaped, print-friendly HTML report.
 #[must_use]
 #[expect(
@@ -369,7 +374,7 @@ pub fn render_html(report: &ScanReport) -> String {
             escape_html(&finding.target),
             finding.category,
             finding.confidence,
-            escape_html(&finding.description),
+            escape_html(projection::finding_description(&finding.description)),
             evidence,
             remediation,
             if references.is_empty() {
@@ -414,35 +419,22 @@ pub fn render_html(report: &ScanReport) -> String {
                     .dangling_cnames
                     .iter()
                     .map(|observation| {
-                        let evidence = observation
-                            .evidence
-                            .iter()
-                            .map(|item| format!("<li>{}</li>", escape_html(item)))
-                            .collect::<String>();
+                        let evidence = observation_notes_html(&observation.evidence);
                         let errors = observation
                             .errors
                             .iter()
                             .map(|item| format!("<li>{}</li>", escape_html(item)))
                             .collect::<String>();
-                        let limitations = observation
-                            .limitations
-                            .iter()
-                            .map(|item| format!("<li>{}</li>", escape_html(item)))
-                            .collect::<String>();
+                        let limitations = observation_notes_html(&observation.limitations);
                         format!(
-                            "<li><code>{}</code> -&gt; <code>{}</code>: <strong>{}</strong><ul>{}</ul><ul class=\"error\">{}</ul><ul>{}</ul></li>",
+                            "<li><code>{}</code> -&gt; <code>{}</code>: <strong>{}</strong>{evidence}<ul class=\"error\">{errors}</ul>{limitations}</li>",
                             escape_html(&observation.source_alias),
                             escape_html(&observation.canonical_target),
-                            observation.status.as_str(),
-                            if evidence.is_empty() { "<li>No conclusive evidence retained.</li>" } else { &evidence },
-                            errors,
-                            limitations
+                            observation.status.as_str()
                         )
                     })
                     .collect::<String>();
-                format!(
-                    "<ul>{observations}</ul><p>Destination addresses were not scanned; ownership, claimability, and takeover feasibility were not tested.</p>"
-                )
+                format!("<ul>{observations}</ul>")
             };
             let resolved = dns
                 .resolved_hosts
@@ -457,7 +449,7 @@ pub fn render_html(report: &ScanReport) -> String {
                 })
                 .collect::<String>();
             let axfr = dns.authoritative_axfr.as_ref().map_or_else(
-                || "<p>Not recorded or not confidently applicable.</p>".to_owned(),
+                || "<p>Not recorded.</p>".to_owned(),
                 |axfr| {
                     let attempts = axfr
                         .attempts
@@ -480,7 +472,7 @@ pub fn render_html(report: &ScanReport) -> String {
                         })
                         .collect::<String>();
                     format!(
-                        "<p><strong>Zone:</strong> <code>{}</code> · <strong>NS names:</strong> {}/{} · <strong>IPs per NS:</strong> at most {} · <strong>Endpoints:</strong> {}/{}</p><table><thead><tr><th>Server</th><th>TCP endpoint</th><th>Outcome</th><th>Response</th><th>Messages</th><th>Records</th><th>Bytes</th><th>Error</th></tr></thead><tbody>{}</tbody></table><p>Transferred owner names and records were neither retained nor scanned.</p>",
+                        "<p><strong>Zone:</strong> <code>{}</code> · <strong>NS names:</strong> {}/{} · <strong>IPs per NS:</strong> at most {} · <strong>Endpoints:</strong> {}/{}</p><table><thead><tr><th>Server</th><th>TCP endpoint</th><th>Outcome</th><th>Response</th><th>Messages</th><th>Records</th><th>Bytes</th><th>Error</th></tr></thead><tbody>{}</tbody></table>",
                         escape_html(&axfr.zone),
                         axfr.nameservers.len(),
                         axfr.limits.nameservers,
@@ -512,20 +504,15 @@ pub fn render_html(report: &ScanReport) -> String {
                         .iter()
                         .map(|error| format!("<li>{}</li>", escape_html(error)))
                         .collect::<String>();
-                    let limitations = wildcard
-                        .limitations
-                        .iter()
-                        .map(|limitation| format!("<li>{}</li>", escape_html(limitation)))
-                        .collect::<String>();
+                    let limitations = observation_notes_html(&wildcard.limitations);
                     format!(
-                        "<p><strong>Status:</strong> {} · <strong>Probes attempted:</strong> {}/2 · <strong>Answer types:</strong> {} · <strong>Fingerprints:</strong> {}</p><ul>{}</ul><h4>Errors</h4><ul class=\"error\">{}</ul><h4>Limitations</h4><ul>{}</ul><p>Probe answers were not scanned or used as downstream targets.</p>",
+                        "<p><strong>Status:</strong> {} · <strong>Probes attempted:</strong> {}/2 · <strong>Answer types:</strong> {} · <strong>Fingerprints:</strong> {}</p><ul>{}</ul>{limitations}<h4>Errors</h4><ul class=\"error\">{}</ul>",
                         wildcard.status.as_str(),
                         wildcard.probes_attempted,
                         escape_html(if answer_types.is_empty() { "none" } else { &answer_types }),
                         wildcard.answer_fingerprints.len(),
                         if fingerprints.is_empty() { "<li>None.</li>" } else { &fingerprints },
-                        if errors.is_empty() { "<li>None.</li>" } else { &errors },
-                        if limitations.is_empty() { "<li>None.</li>" } else { &limitations }
+                        if errors.is_empty() { "<li>None.</li>" } else { &errors }
                     )
                 },
             );
@@ -549,17 +536,12 @@ pub fn render_html(report: &ScanReport) -> String {
                         .iter()
                         .map(|error| format!("<li>{}</li>", escape_html(error)))
                         .collect::<String>();
-                    let limitations = dnssec
-                        .limitations
-                        .iter()
-                        .map(|limitation| format!("<li>{}</li>", escape_html(limitation)))
-                        .collect::<String>();
+                    let limitations = observation_notes_html(&dnssec.limitations);
                     format!(
-                        "<p><strong>Status:</strong> {}</p><h4>Checked names and types</h4><ul>{}</ul><h4>Errors</h4><ul class=\"error\">{}</ul><h4>Limitations</h4><ul>{}</ul>",
+                        "<p><strong>Status:</strong> {}</p><h4>Checked names and types</h4><ul>{}</ul>{limitations}<h4>Errors</h4><ul class=\"error\">{}</ul>",
                         dnssec.status.as_str(),
                         if checked.is_empty() { "<li>None completed.</li>" } else { &checked },
-                        if errors.is_empty() { "<li>None.</li>" } else { &errors },
-                        if limitations.is_empty() { "<li>None.</li>" } else { &limitations }
+                        if errors.is_empty() { "<li>None.</li>" } else { &errors }
                     )
                 },
             );
@@ -628,7 +610,7 @@ pub fn render_html(report: &ScanReport) -> String {
             let detail = |value| escape_html(&bounded_ssh_value(value));
             let selections = if posture.selections.kex.is_some() {
                 format!(
-                    "<p><strong>KEXINIT-inferred selections ({}; no completed key exchange):</strong> KEX <code>{}</code> · host key <code>{}</code> · cipher c2s/s2c <code>{}</code>/<code>{}</code> · MAC c2s/s2c <code>{}</code>/<code>{}</code></p>",
+                    "<p><strong>KEXINIT-inferred selections ({}):</strong> KEX <code>{}</code> · host key <code>{}</code> · cipher c2s/s2c <code>{}</code>/<code>{}</code> · MAC c2s/s2c <code>{}</code>/<code>{}</code></p>",
                     posture.status,
                     detail(posture.selections.kex),
                     detail(posture.selections.host_key),
@@ -819,7 +801,7 @@ pub fn render_html(report: &ScanReport) -> String {
                     .map(|error| format!("<li>{}</li>", escape_html(error)))
                     .collect::<String>();
                 format!(
-                    "<p><strong>Source:</strong> {} · <strong>Issuances:</strong> {} · <strong>Pages:</strong> {} · <strong>Complete:</strong> {}</p><p>Non-wildcard names received only a bounded passive DNS address lookup; they were not actively scanned.</p><table><thead><tr><th>Name</th><th>Wildcard</th><th>Issuances</th></tr></thead><tbody>{}</tbody></table><ul class=\"error\">{}</ul>",
+                    "<p><strong>Source:</strong> {} · <strong>Issuances:</strong> {} · <strong>Pages:</strong> {} · <strong>Complete:</strong> {}</p><table><thead><tr><th>Name</th><th>Wildcard</th><th>Issuances</th></tr></thead><tbody>{}</tbody></table><ul class=\"error\">{}</ul>",
                     escape_html(&observation.source),
                     observation.issuance_count,
                     observation.pages_fetched,
@@ -840,16 +822,11 @@ pub fn render_html(report: &ScanReport) -> String {
                     .candidates
                     .iter()
                     .map(|candidate| {
-                        let evidence = candidate
-                            .evidence
-                            .iter()
-                            .map(|item| format!("<li>{}</li>", escape_html(item)))
-                            .collect::<String>();
+                        let evidence = observation_notes_html(&candidate.evidence);
                         format!(
-                            "<article class=\"card\"><h3><code>{}</code></h3><p><strong>Confidence:</strong> {}</p><ul>{}</ul></article>",
+                            "<article class=\"card\"><h3><code>{}</code></h3><p><strong>Confidence:</strong> {}</p>{evidence}</article>",
                             escape_html(&candidate.name),
-                            escape_html(&candidate.confidence),
-                            evidence
+                            escape_html(&candidate.confidence)
                         )
                     })
                     .collect::<String>();
@@ -859,7 +836,7 @@ pub fn render_html(report: &ScanReport) -> String {
                     .map(|error| format!("<li>{}</li>", escape_html(error)))
                     .collect::<String>();
                 format!(
-                    "<p><strong>Nameservers:</strong> <code>{}</code> · <strong>Provider:</strong> {}</p><p>Shared DNS infrastructure does not prove common ownership.</p>{}<ul class=\"error\">{}</ul>",
+                    "<p><strong>Nameservers:</strong> <code>{}</code> · <strong>Provider:</strong> {}</p>{}<ul class=\"error\">{}</ul>",
                     escape_html(&related.nameservers.join(", ")),
                     escape_html(related.provider.as_deref().unwrap_or("unknown")),
                     if candidates.is_empty() { "<p>No candidates returned.</p>" } else { &candidates },
@@ -893,7 +870,7 @@ pub fn render_html(report: &ScanReport) -> String {
                 })
                 .collect::<String>();
             let incomplete = if lifecycle.score_incomplete {
-                "<p><strong>Incomplete scan: score interpretation is limited.</strong></p>"
+                "<p><strong>Incomplete scan.</strong></p>"
             } else {
                 ""
             };
@@ -909,7 +886,9 @@ pub fn render_html(report: &ScanReport) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Surface report — {target}</title><style>:root{{color-scheme:light;--bg:#f4f7fb;--panel:#fff;--text:#172033;--muted:#607089;--line:#dbe3ee;--accent:#3157d5}}*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}}main{{max-width:76rem;margin:auto;padding:2rem 1rem 4rem}}header{{padding:1.5rem;border-radius:1rem;background:linear-gradient(135deg,#172554,#3157d5);color:#fff}}header h1{{margin:0}}.meta,.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.8rem}}.meta div,.card,.finding,section{{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1rem}}header .meta div{{background:#ffffff18;border-color:#ffffff33}}dt{{font-size:.78rem;text-transform:uppercase;color:var(--muted)}}header dt{{color:#dbeafe}}dd{{margin:0;font-weight:650}}section{{margin-top:1rem}}section>h2{{margin-top:0}}.cards{{margin:1rem 0}}.cards .card{{font-size:1.2rem;font-weight:700}}.cards small{{display:block;color:var(--muted);font-size:.78rem}}code{{overflow-wrap:anywhere}}table{{border-collapse:collapse;width:100%;display:block;overflow:auto}}th,td{{padding:.55rem;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}}ul{{padding-left:1.3rem}}.finding{{border-left:.45rem solid #64748b;margin:.8rem 0}}.critical,.high{{border-left-color:#c62828}}.medium{{border-left-color:#ef6c00}}.low{{border-left-color:#ca8a04}}.info{{border-left-color:#2563eb}}.error{{color:#b91c1c}}footer{{margin-top:2rem;color:var(--muted)}}@media print{{body{{background:#fff}}main{{max-width:none;padding:0}}section,.card,.finding,header{{break-inside:avoid}}}}</style></head><body><main><header><h1>Surface report</h1><p><code>{target}</code></p><dl class=\"meta\"><div><dt>Status</dt><dd>{status:?}</dd></div><div><dt>Started</dt><dd>{started}</dd></div><div><dt>Completed</dt><dd>{completed}</dd></div><div><dt>Scan ID</dt><dd><code>{scan_id}</code></dd></div></dl></header><div class=\"cards\"><div class=\"card\"><small>Exposure score</small>{score_value}</div><div class=\"card\"><small>Findings</small>{finding_count}</div><div class=\"card\"><small>Hosts</small>{host_count}</div><div class=\"card\"><small>Services</small>{service_count}</div><div class=\"card\"><small>HTTP endpoints</small>{http_count}</div><div class=\"card\"><small>Partial errors</small>{error_count}</div></div><section><h2>Findings</h2>{findings}</section><section><h2>DNS</h2>{dns}</section>\
          <section><h2>Hosts and ports</h2>{hosts}</section>\
-         <section><h2>Services</h2><table><thead><tr><th>Endpoint</th><th>Transport</th><th>Service</th><th>Confidence</th><th>Details</th></tr></thead><tbody>{services}</tbody></table></section>{ssh}<section><h2>HTTP</h2>{http}</section><section><h2>TLS</h2><table><thead><tr><th>Endpoint</th><th>Server name</th><th>Validation</th><th>Trusted</th><th>Hostname</th><th>Protocol</th><th>Cipher</th><th>Chain length</th><th>Leaf SHA-256</th><th>Subject</th><th>Issuer</th><th>Serial</th><th>Valid from</th><th>Valid until</th><th>Names</th><th>SANs truncated</th><th>Key algorithm</th><th>Key bits</th><th>Signature algorithm</th><th>Errors/limitations</th></tr></thead><tbody>{tls}</tbody></table></section><section><h2>Certificate Transparency candidates</h2>{certificate_transparency}</section><section><h2>Related domain candidates</h2>{related}</section><section><h2>Surface Exposure Score</h2>{score}</section><section><h2>Partial errors</h2><ul>{errors_html}</ul></section><section><h2>Checks not run</h2><ul>{skipped_html}</ul></section><section><h2>Configuration</h2><p>TCP ports: {tcp_ports} · UDP ports: {udp_ports} · concurrency: {concurrency} · connect timeout: {connect_timeout} ms · request timeout: {request_timeout} ms · global timeout: {global_timeout} ms</p></section><section><h2>Limitations</h2><p>Surface analyzes externally observable services and security-related configuration. It performs no active exploitation. DNS answers, redirects, timeouts, and a clean report do not prove security.</p></section><footer>Surface {version} · schema {schema}</footer></main></body></html>\n",
+         <section><h2>Services</h2><table><thead><tr><th>Endpoint</th><th>Transport</th><th>Service</th><th>Confidence</th><th>Details</th></tr></thead><tbody>{services}</tbody></table></section>{ssh}<section><h2>HTTP</h2>{http}</section><section><h2>TLS</h2><table><thead><tr><th>Endpoint</th><th>Server name</th><th>Validation</th><th>Trusted</th><th>Hostname</th><th>Protocol</th><th>Cipher</th><th>Chain length</th><th>Leaf SHA-256</th><th>Subject</th><th>Issuer</th><th>Serial</th><th>Valid from</th><th>Valid until</th><th>Names</th><th>SANs truncated</th><th>Key algorithm</th><th>Key bits</th><th>Signature algorithm</th><th>Errors/limitations</th></tr></thead><tbody>{tls}</tbody></table></section>\
+         <section><h2>Certificate Transparency candidates</h2>{certificate_transparency}</section><section><h2>Related domain candidates</h2>{related}</section><section><h2>Surface Exposure Score</h2>{score}</section><section><h2>Partial errors</h2><ul>{errors_html}</ul></section><section><h2>Checks not run</h2><ul>{skipped_html}</ul></section>\
+         <section><h2>Configuration</h2><p>TCP ports: {tcp_ports} · UDP ports: {udp_ports} · concurrency: {concurrency} · connect timeout: {connect_timeout} ms · request timeout: {request_timeout} ms · global timeout: {global_timeout} ms</p></section><footer>Surface {version} · schema {schema}</footer></main></body></html>\n",
         target = escape_html(&report.target.original),
         status = report.status,
         started = escape_html(&report.started_at.to_string()),
@@ -1155,7 +1134,29 @@ mod tests {
 
         assert!(terminal.contains("Failed errors: 1"));
         assert!(!terminal.contains("Partial errors"));
-        assert!(html.contains("Incomplete scan: score interpretation is limited."));
+        for output in [terminal, html] {
+            assert!(output.contains("Incomplete scan."));
+            assert!(!output.contains("score interpretation"));
+        }
+    }
+
+    #[test]
+    fn saved_findings_keep_the_observation_without_repeating_caveats() {
+        let report: ScanReport =
+            serde_json::from_str(include_str!("../../../examples/ports.json")).expect("report");
+        let raw = render_json(&report).expect("JSON");
+        assert!(raw.contains("the product was not inferred"));
+        for output in [ReportSection::Findings.text(&report), render_html(&report)] {
+            assert!(output.contains("A TCP connection succeeded"));
+            assert!(output.contains("Restrict network access"));
+            assert!(!output.contains("the product was not inferred"));
+            assert!(!output.contains("prove security"));
+        }
+        let report: ScanReport =
+            serde_json::from_str(include_str!("../../../examples/cedar.json")).expect("report");
+        let html = render_html(&report);
+        assert!(html.contains("Server or X-Powered-By header"));
+        assert!(!html.contains("does not prove"));
     }
 
     #[test]
@@ -1353,14 +1354,12 @@ mod tests {
         let terminal = render_terminal(&report);
         assert!(terminal.contains("127.0.0.1:22  protocol=2.0"));
         assert!(terminal.contains("status=complete"));
-        assert!(
-            terminal.contains("KEXINIT-inferred selections (complete; no completed key exchange)")
-        );
+        assert!(terminal.contains("KEXINIT-inferred selections (complete)"));
         assert!(!terminal.contains('\u{1b}'));
         assert!(!terminal.contains('\u{7}'));
 
         let html = render_html(&report);
-        assert!(html.contains("KEXINIT-inferred selections (complete; no completed key exchange)"));
+        assert!(html.contains("KEXINIT-inferred selections (complete)"));
         for escaped in [
             "&lt;banner&gt;",
             "&lt;software&gt;&amp;",
@@ -1581,23 +1580,19 @@ mod tests {
         let html = render_html(&report);
 
         assert!(terminal.contains("Verified subdomains"));
-        assert!(
-            terminal.contains(
-                "DNS verification is passive only; these names were not actively scanned."
-            )
-        );
+        assert!(!terminal.contains("were not actively scanned"));
         assert!(terminal.contains("<api.example.com>"));
         assert!(!terminal.contains("old.example.com"));
         assert!(!terminal.contains("wildcard.example.com"));
         assert!(html.contains("&lt;api.example.com&gt;"));
         assert!(html.contains("Currently resolved"));
         assert!(html.contains("Historical certificate names"));
-        assert!(html.contains("were not actively scanned"));
+        assert!(!html.contains("were not actively scanned"));
         assert!(!html.contains("<api.example.com>"));
     }
 
     #[test]
-    fn related_domain_candidates_are_escaped_and_disclaimed() {
+    fn related_domain_candidates_show_only_the_specific_evidence() {
         let mut report = report("example.com");
         report.intelligence = Some(IntelligenceObservation {
             complete: true,
@@ -1611,7 +1606,10 @@ mod tests {
                     name: "<candidate.example>".to_owned(),
                     matched_nameservers: Vec::new(),
                     confidence: "medium".to_owned(),
-                    evidence: vec!["shared infrastructure".to_owned()],
+                    evidence: vec![
+                        "same nameservers".to_owned(),
+                        "Shared DNS infrastructure does not prove common ownership".to_owned(),
+                    ],
                 }],
                 complete: true,
                 errors: Vec::new(),
@@ -1620,7 +1618,8 @@ mod tests {
         });
         let html = render_html(&report);
         assert!(html.contains("&lt;candidate.example&gt;"));
-        assert!(html.contains("does not prove common ownership"));
+        assert!(html.contains("same nameservers"));
+        assert!(!html.contains("does not prove common ownership"));
         assert!(!html.contains("<candidate.example>"));
     }
 
@@ -1693,7 +1692,10 @@ mod tests {
                 answer_types: vec![WildcardDnsRecordType::A, WildcardDnsRecordType::Cname],
                 answer_fingerprints: vec!["sha256:<fingerprint>".to_owned()],
                 errors: vec!["<wildcard error>".to_owned()],
-                limitations: vec!["<wildcard limitation>".to_owned()],
+                limitations: vec![
+                    "Random probe answers were not scanned or used as downstream targets.".into(),
+                    "<wildcard limitation>".to_owned(),
+                ],
                 probe_answers_scanned: false,
             }),
             errors: Vec::new(),
@@ -1746,7 +1748,8 @@ mod tests {
         assert!(!html.contains("<alias.example.com>"));
         assert!(html.contains("DNS-CNAME-DANGLING-INDICATOR"));
         assert!(html.contains("status=NXDOMAIN"));
-        assert!(html.contains("takeover feasibility were not tested"));
+        assert!(!html.contains("takeover feasibility were not tested"));
+        assert!(html.contains("A returned conclusive authenticated NXDOMAIN."));
         assert!(html.contains("dnssec_validation"));
         assert!(html.contains("&lt;example.com&gt;"));
         assert!(html.contains("&lt;ns1.example.com&gt;"));
@@ -1754,11 +1757,12 @@ mod tests {
         assert!(html.contains("1/64"));
         assert!(html.contains("0/4096"));
         assert!(html.contains("48/2097152"));
-        assert!(html.contains("neither retained nor scanned"));
+        assert!(!html.contains("neither retained nor scanned"));
         assert!(html.contains("Wildcard DNS detection"));
         assert!(html.contains("Probes attempted:</strong> 2/2"));
         assert!(html.contains("Answer types:</strong> A, CNAME"));
-        assert!(html.contains("Probe answers were not scanned"));
+        assert!(!html.contains("were not scanned"));
+        assert!(json.contains("Random probe answers were not scanned"));
         assert!(html.contains("&lt;wildcard error&gt;"));
         assert!(html.contains("&lt;wildcard limitation&gt;"));
         assert!(!html.contains("<wildcard error>"));

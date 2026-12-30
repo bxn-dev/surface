@@ -867,7 +867,7 @@ fn ip(rows: &mut Rows, report: &ScanReport) {
             for number in &route.origin_asns {
                 rows.field("Origin", format_args!("AS{number}"));
             }
-            for limitation in &route.limitations {
+            for limitation in projection::observation_notes(&route.limitations) {
                 rows.note(limitation);
             }
         }
@@ -922,7 +922,10 @@ fn findings(rows: &mut Rows, report: &ScanReport) {
             && finding.id == "HTTP-VERSION-DISCLOSURE"
             && !finding.evidence.is_empty();
         if !header_only {
-            rows.field("Details", &finding.description);
+            rows.field(
+                "Details",
+                projection::finding_description(&finding.description),
+            );
         }
         for evidence in &finding.evidence {
             rows.field(&evidence.location, &evidence.observed);
