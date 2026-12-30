@@ -43,7 +43,8 @@ pub use findings::{
 };
 #[doc(inline)]
 pub use http::{
-    CookieObservation, HstsState, HttpObservation, PageMetadata, RedirectObservation, analyze_http,
+    CookieObservation, HstsState, HttpObservation, PageMetadata, RedirectObservation,
+    WebTechnologies, analyze_http,
 };
 #[doc(inline)]
 pub use intelligence::{

@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use html5gum::{DefaultEmitter, StartTag, Token, Tokenizer};
 use serde::{Deserialize, Serialize};
 
+use super::{WebTechnologies, stack::Detector};
+
 /// Selected declarations in an HTML head, not verified claims about the site.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageMetadata {
@@ -38,7 +40,11 @@ pub struct PageMetadata {
     pub json_ld_blocks: Option<usize>,
 }
 
-pub(super) fn parse(body: &[u8]) -> (Option<String>, Option<PageMetadata>) {
+pub(super) fn parse(
+    body: &[u8],
+    technologies: &mut WebTechnologies,
+    domain: Option<&str>,
+) -> (Option<String>, Option<PageMetadata>) {
     let mut emitter = DefaultEmitter::default();
     // Treat scripts, styles and titles as text, not additional markup.
     emitter.naively_switch_states(true);
@@ -46,14 +52,22 @@ pub(super) fn parse(body: &[u8]) -> (Option<String>, Option<PageMetadata>) {
     let mut title = None;
     let mut title_text: Option<Vec<u8>> = None;
     let mut templates = 0;
+    let mut in_head = true;
+    let mut detector = Detector::new(technologies, domain);
     for token in Tokenizer::new_with_emitter(body, emitter).flatten() {
-        match token {
+        match &token {
             Token::StartTag(tag) if tag.name == b"template" => templates += 1,
             Token::EndTag(tag) if tag.name == b"template" && templates > 0 => templates -= 1,
-            _ if templates > 0 => {}
-            Token::EndTag(tag) if tag.name == b"head" => break,
+            _ if templates > 0 => continue,
+            _ => detector.observe(&token, in_head),
+        }
+        if !in_head || templates > 0 {
+            continue;
+        }
+        match token {
+            Token::EndTag(tag) if tag.name == b"head" => in_head = false,
             Token::StartTag(tag) => match tag.name.as_slice() {
-                b"body" => break,
+                b"body" => in_head = false,
                 b"html" => page.language = attribute(&tag, b"lang"),
                 b"title" if title.is_none() => title_text = Some(Vec::new()),
                 b"meta" => page.meta(&tag),
@@ -74,6 +88,7 @@ pub(super) fn parse(body: &[u8]) -> (Option<String>, Option<PageMetadata>) {
             _ => {}
         }
     }
+    detector.finish();
     (title, (page != PageMetadata::default()).then_some(page))
 }
 
@@ -212,7 +227,22 @@ fn clean(bytes: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{PageMetadata, WebTechnologies};
+
+    fn parse(body: &[u8]) -> (Option<String>, Option<PageMetadata>) {
+        super::parse(body, &mut WebTechnologies::default(), None)
+    }
+
+    #[test]
+    fn extracts_bounded_plain_title() {
+        assert_eq!(
+            parse(b"<html><title> Surface  Test </title></html>")
+                .0
+                .as_deref(),
+            Some("Surface Test")
+        );
+        assert_eq!(parse(b"no title"), (None, None));
+    }
 
     #[test]
     fn retains_only_selected_head_data_and_decodes_entities() {

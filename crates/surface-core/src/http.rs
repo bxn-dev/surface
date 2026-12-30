@@ -1,8 +1,10 @@
 //! Bounded HTTP endpoint inspection without crawling.
 
 mod page;
+mod stack;
 
 pub use page::PageMetadata;
+pub use stack::WebTechnologies;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -100,6 +102,9 @@ pub struct HttpObservation {
     /// Metadata observed in the bounded HTML sample, not the response body itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<PageMetadata>,
+    /// Technologies identified in this response, grouped by role.
+    #[serde(default, skip_serializing_if = "WebTechnologies::is_empty")]
+    pub technologies: WebTechnologies,
     /// Number of retained response-body bytes.
     pub body_bytes: usize,
     /// Whether the body exceeded the retention limit.
@@ -241,7 +246,7 @@ pub(crate) async fn inspect_endpoint(
         return;
     };
     if let Some(observation) = result {
-        read_body(response, observation).await;
+        read_body(response, observation, initial_url.domain()).await;
         for (path, non_404) in [
             ("/robots.txt", &mut observation.robots_txt),
             ("/.well-known/security.txt", &mut observation.security_txt),
@@ -286,6 +291,7 @@ async fn get_page(
         let redirects = result
             .take()
             .map_or_else(Vec::new, |previous| previous.redirects);
+        let cookies = parse_cookies(response.headers());
         let observation = result.insert(HttpObservation {
             address,
             url: initial_url.to_string(),
@@ -295,7 +301,8 @@ async fn get_page(
             latency_ms: u64::try_from(started.elapsed().as_millis()).ok(),
             redirects,
             headers: selected_headers(response.headers()),
-            cookies: parse_cookies(response.headers()),
+            technologies: WebTechnologies::from_response(response.headers(), &cookies),
+            cookies,
             title: None,
             page: None,
             body_bytes: 0,
@@ -330,7 +337,11 @@ async fn get_page(
     }
 }
 
-async fn read_body(response: reqwest::Response, observation: &mut HttpObservation) {
+async fn read_body(
+    response: reqwest::Response,
+    observation: &mut HttpObservation,
+    domain: Option<&str>,
+) {
     let mut body = Vec::new();
     let mut truncated = false;
     let mut chunks = response.bytes_stream();
@@ -360,7 +371,8 @@ async fn read_body(response: reqwest::Response, observation: &mut HttpObservatio
         .get("content-encoding")
         .is_none_or(|value| value.eq_ignore_ascii_case("identity"))
     {
-        (observation.title, observation.page) = page::parse(&body);
+        (observation.title, observation.page) =
+            page::parse(&body, &mut observation.technologies, domain);
     }
     observation.body_bytes = body.len();
     observation.body_truncated = truncated;
@@ -451,6 +463,7 @@ fn error_observation(address: SocketAddr, url: String, message: &str) -> HttpObs
         cookies: Vec::new(),
         title: None,
         page: None,
+        technologies: WebTechnologies::default(),
         body_bytes: 0,
         body_truncated: false,
         path_statuses: BTreeMap::new(),
@@ -482,7 +495,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio_util::sync::CancellationToken;
 
-    use super::{analyze_http, page, parse_cookie, same_origin};
+    use super::{analyze_http, parse_cookie, same_origin};
     use crate::{DetectionConfidence, ServiceKind, ServiceObservation, normalize_target};
 
     #[test]
@@ -506,17 +519,6 @@ mod tests {
         assert!(!same_origin(&initial, &https));
     }
 
-    #[test]
-    fn extracts_bounded_plain_title() {
-        assert_eq!(
-            page::parse(b"<html><title> Surface  Test </title></html>")
-                .0
-                .as_deref(),
-            Some("Surface Test")
-        );
-        assert_eq!(page::parse(b"no title"), (None, None));
-    }
-
     #[tokio::test]
     async fn inspects_local_http_with_bounded_metadata() {
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -526,7 +528,12 @@ mod tests {
             .local_addr()
             .unwrap_or_else(|error| panic!("{error}"));
         let server = tokio::spawn(async move {
-            for _ in 0..4 {
+            for path in [
+                "/",
+                "/robots.txt",
+                "/.well-known/security.txt",
+                "/sitemap.xml",
+            ] {
                 let (mut stream, _) = listener
                     .accept()
                     .await
@@ -537,6 +544,8 @@ mod tests {
                     .await
                     .unwrap_or_else(|error| panic!("{error}"));
                 let request = String::from_utf8_lossy(&request[..length]);
+                let method = if path == "/" { "GET" } else { "HEAD" };
+                assert!(request.starts_with(&format!("{method} {path} ")));
                 let status = if request.contains("/.well-known/security.txt") {
                     "404 Not Found"
                 } else if request.contains("/sitemap.xml") {
@@ -547,10 +556,15 @@ mod tests {
                 let body = if request.starts_with("HEAD") {
                     ""
                 } else {
-                    "<title>Local Fixture</title>"
+                    concat!(
+                        "<head><title>Local Fixture</title></head><body>",
+                        "<astro-island><div data-reactroot></div></astro-island>",
+                        "<script type=module src='/client.js'></script>",
+                        "<link rel=preload as=fetch href='/map.wasm'></body>"
+                    )
                 };
                 let response = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Security-Policy: default-src 'none'\r\nSet-Cookie: session=secret; HttpOnly; SameSite=Lax\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Security-Policy: default-src 'none'\r\nSet-Cookie: laravel_session=secret; HttpOnly; SameSite=Lax\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 stream
@@ -588,7 +602,19 @@ mod tests {
         );
         assert_eq!(observations[0].path_statuses["/sitemap.xml"], 405);
         assert_eq!(observations[0].sitemap_xml, Some(true));
-        assert_eq!(observations[0].cookies[0].name, "session");
+        assert_eq!(observations[0].cookies[0].name, "laravel_session");
+        let stack = &observations[0].technologies;
+        assert_eq!(
+            stack.frameworks,
+            ["Astro", "Laravel", "React"].map(str::to_owned).into()
+        );
+        assert_eq!(
+            stack.formats,
+            ["HTML", "JavaScript", "WebAssembly"]
+                .map(str::to_owned)
+                .into()
+        );
+        assert_eq!(stack.runtimes, ["PHP".to_owned()].into());
     }
 
     #[tokio::test]

@@ -769,6 +769,7 @@ mod tests {
             title: None,
             body_bytes: 0,
             page: None,
+            technologies: surface_core::WebTechnologies::default(),
             body_truncated: false,
             path_statuses: BTreeMap::new(),
             robots_txt: None,

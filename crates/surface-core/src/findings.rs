@@ -934,6 +934,7 @@ mod tests {
             title: None,
             body_bytes: 0,
             page: None,
+            technologies: crate::WebTechnologies::default(),
             body_truncated: false,
             path_statuses: std::collections::BTreeMap::new(),
             robots_txt: None,
