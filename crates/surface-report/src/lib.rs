@@ -1644,7 +1644,7 @@ mod tests {
                 evidence: vec!["A returned conclusive authenticated NXDOMAIN.".to_owned()],
                 errors: Vec::new(),
                 limitations: vec![
-                    "Ownership, claimability, and takeover feasibility were not tested.".to_owned(),
+                    "Only selected A/AAAA lookups were performed; ownership, claimability, and takeover feasibility were not tested.".to_owned(),
                 ],
             }],
             resolved_hosts: Vec::new(),
@@ -1667,7 +1667,10 @@ mod tests {
                     status: DnssecStatus::Indeterminate,
                 }],
                 errors: vec!["<validation error>".to_owned()],
-                limitations: vec!["<bounded scope>".to_owned()],
+                limitations: vec![
+                    "Validation uses Hickory Resolver's built-in trust anchors and covers only selected primary-host A/AAAA RRsets.".into(),
+                    "<bounded scope>".to_owned(),
+                ],
             }),
             authoritative_axfr: Some(AuthoritativeAxfrObservation {
                 zone: "<example.com>".to_owned(),
@@ -1693,6 +1696,7 @@ mod tests {
                 answer_fingerprints: vec!["sha256:<fingerprint>".to_owned()],
                 errors: vec!["<wildcard error>".to_owned()],
                 limitations: vec![
+                    "Detection uses exactly two random UUID-v4 child names and selected A/AAAA plus CNAME lookups.".into(),
                     "Random probe answers were not scanned or used as downstream targets.".into(),
                     "<wildcard limitation>".to_owned(),
                 ],
@@ -1749,6 +1753,9 @@ mod tests {
         assert!(html.contains("DNS-CNAME-DANGLING-INDICATOR"));
         assert!(html.contains("status=NXDOMAIN"));
         assert!(!html.contains("takeover feasibility were not tested"));
+        assert!(html.contains("Scope: selected A/AAAA lookups."));
+        assert!(html.contains("Hickory trust anchors"));
+        assert!(html.contains("two random UUID-v4 names"));
         assert!(html.contains("A returned conclusive authenticated NXDOMAIN."));
         assert!(html.contains("dnssec_validation"));
         assert!(html.contains("&lt;example.com&gt;"));

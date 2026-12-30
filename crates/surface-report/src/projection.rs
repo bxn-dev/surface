@@ -34,19 +34,25 @@ pub(crate) fn finding_description(description: &str) -> &str {
 }
 
 pub(crate) fn observation_notes(items: &[String]) -> impl Iterator<Item = &str> {
-    items.iter().map(String::as_str).filter(|item| {
-        !matches!(
-            item.trim_end_matches('.'),
-            "Shared DNS infrastructure does not prove common ownership"
-                | "RIPE RIS is observer-dependent and network-info uses eight-hour data dumps"
-                | "Random probe answers were not scanned or used as downstream targets"
-                | "Destination addresses were not scanned or used as downstream targets"
-                | "Ownership, claimability, and takeover feasibility were not tested"
-                | "Only selected A/AAAA lookups were performed; ownership, claimability, and takeover feasibility were not tested"
-                | "Validation uses Hickory Resolver's built-in trust anchors and covers only selected primary-host A/AAAA RRsets"
-                | "Detection uses exactly two random UUID-v4 child names and selected A/AAAA plus CNAME lookups"
-                | "Mixed, rotating, incomplete, or errored probe answers are not classified as wildcard DNS"
-        )
+    items.iter().filter_map(|item| match item.trim_end_matches('.') {
+        "Shared DNS infrastructure does not prove common ownership"
+        | "Random probe answers were not scanned or used as downstream targets"
+        | "Destination addresses were not scanned or used as downstream targets"
+        | "Ownership, claimability, and takeover feasibility were not tested"
+        | "Mixed, rotating, incomplete, or errored probe answers are not classified as wildcard DNS" => None,
+        "RIPE RIS is observer-dependent and network-info uses eight-hour data dumps" => {
+            Some("Source: RIPE RIS, eight-hour snapshots.")
+        }
+        "Only selected A/AAAA lookups were performed; ownership, claimability, and takeover feasibility were not tested" => {
+            Some("Scope: selected A/AAAA lookups.")
+        }
+        "Validation uses Hickory Resolver's built-in trust anchors and covers only selected primary-host A/AAAA RRsets" => {
+            Some("Scope: selected primary-host A/AAAA records, using Hickory trust anchors.")
+        }
+        "Detection uses exactly two random UUID-v4 child names and selected A/AAAA plus CNAME lookups" => {
+            Some("Method: two random UUID-v4 names, selected A/AAAA and CNAME lookups.")
+        }
+        _ => Some(item.as_str()),
     })
 }
 

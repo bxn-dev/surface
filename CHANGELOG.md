@@ -6,6 +6,8 @@ All notable changes are documented here.
 
 ### Changed
 
+- Removed repeated generic finding limitations from readable output; complete
+  machine-readable findings, errors and measurement states remain available.
 - Updated bundled SQLite and the Ed25519 backend for RUSTSEC-2026-0459 and RUSTSEC-2026-0620. Building Surface now requires Rust 1.89 or newer. Development and CI use Rust 1.101.0.
 - Classify bounded CertSpotter names as currently resolved, lacking an address, historical NXDOMAIN, or indeterminate using passive DNS only; discovered addresses never become active scan targets.
 - Changed report schema to `0.4.0` with typed complete, partial, and indeterminate SSH posture; legacy SSH maps remain readable but are not interpreted or diffed against typed reports.
